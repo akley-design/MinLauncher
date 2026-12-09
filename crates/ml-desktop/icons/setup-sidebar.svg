@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314" viewBox="0 0 164 314">
+  <defs>
+    <linearGradient id="bg" x2="0" y2="1">
+      <stop stop-color="#111a18"/>
+      <stop offset="1" stop-color="#192521"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#c9ff66" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#c9ff66" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="portal" x2="0" y2="1">
+      <stop stop-color="#d7ff8a"/>
+      <stop offset="1" stop-color="#8bc841"/>
+    </linearGradient>
+  </defs>
+  <rect width="164" height="314" fill="url(#bg)"/>
+  <circle cx="83" cy="150" r="92" fill="url(#glow)"/>
+  <path d="M0 42h164M0 43h164" stroke="#fff" stroke-opacity=".035"/>
+  <g fill="#caff76" opacity=".78">
+    <rect x="22" y="76" width="3" height="3"/><rect x="139" y="103" width="2" height="2"/>
+    <rect x="35" y="145" width="2" height="2"/><rect x="127" y="65" width="3" height="3"/>
+    <rect x="119" y="183" width="2" height="2"/><rect x="27" y="214" width="3" height="3"/>
+  </g>
+  <g transform="translate(82 158)">
+    <ellipse rx="56" ry="70" fill="none" stroke="#caff76" stroke-opacity=".13" stroke-width="1"/>
+    <ellipse rx="44" ry="57" fill="none" stroke="#caff76" stroke-opacity=".28" stroke-width="2"/>
+    <path d="M-21-37h42v7h7v60h-7v7h-42v-7h-7v-60h7z" fill="url(#portal)"/>
+    <path d="M-12-27h24v5h5v43h-5v5h-24v-5h-5v-43h5z" fill="#17221c"/>
+    <path d="M-8-20h16v4h4v31h-4v4h-16v-4h-4v-31h4z" fill="#bbf567" opacity=".74"/>
+    <path d="M-4-14h8v3h3v20h-3v3h-8v-3h-3v-20h3z" fill="#f2ffd9" opacity=".72"/>
+    <path d="M-34-43h12v5h-12zM22 37h12v5h-12z" fill="#d9ff9d"/>
+    <path d="M-40 3h8v8h-8zM32-15h8v8h-8z" fill="#8fc74f"/>
+  </g>
+  <text x="18" y="29" fill="#f4f7ef" font-family="Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1.5">MINLAUNCHER</text>
+  <text x="18" y="55" fill="#d9e2d6" font-family="Arial, sans-serif" font-size="8" letter-spacing="1.2">ТВОЙ МИР. ТВОЙ ТЕМП.</text>
+  <path d="M0 263h164v51H0z" fill="#17201d"/>
+  <path d="M0 252h31v11H0zM31 246h27v17H31zM58 255h28v8H58zM86 249h35v14H86zM121 253h43v10h-43z" fill="#26362a"/>
+  <path d="M0 252h31v3H0zM31 246h27v3H31zM58 255h28v3H58zM86 249h35v3H86zM121 253h43v3h-43z" fill="#a6d95c" opacity=".75"/>
+  <path d="M0 281h22v7H0zM47 272h7v7h-7zM101 285h22v7h-22zM145 273h7v7h-7z" fill="#26362a"/>
+  <text x="18" y="301" fill="#91a18d" font-family="Arial, sans-serif" font-size="7" letter-spacing="1">ОТКРОЙ СВОЙ МИР</text>
+</svg>

@@ -67,6 +67,10 @@ pub enum Error {
     #[error("unknown game version `{0}`")]
     UnknownVersion(String),
 
+    /// An account was requested but is not known to the launcher.
+    #[error("unknown account `{0}`")]
+    UnknownAccount(String),
+
     /// The launcher could not find a suitable Java runtime.
     #[error("no compatible java runtime found (required: java {0}+)")]
     NoJavaRuntime(u32),

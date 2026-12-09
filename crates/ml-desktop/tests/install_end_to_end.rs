@@ -78,6 +78,7 @@ struct Installation {
 /// installation is done once, and every test that needs it waits for
 /// the same one — so the order the tests run in does not matter.
 static INSTALLATION: OnceCell<Installation> = OnceCell::const_new();
+static E2E_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The installation of the game, from nothing, once.
 async fn installation() -> &'static Installation {
@@ -242,6 +243,7 @@ async fn a_version_is_installed_the_way_the_launcher_expects_it() {
         eprintln!("the end-to-end test is switched off");
         return;
     }
+    let _guard = E2E_LOCK.lock().await;
 
     let installation = installation().await;
     let plan = &installation.plan;
@@ -287,6 +289,7 @@ async fn the_second_installation_downloads_nothing() {
         eprintln!("the end-to-end test is switched off");
         return;
     }
+    let _guard = E2E_LOCK.lock().await;
 
     // The installation has to have happened, or there is nothing to
     // compare the second one with.
@@ -336,6 +339,7 @@ async fn the_assets_are_in_the_content_addressed_store() {
         eprintln!("the end-to-end test is switched off");
         return;
     }
+    let _guard = E2E_LOCK.lock().await;
 
     // The store only holds something once the game has been installed.
     installation().await;
@@ -375,6 +379,123 @@ async fn the_assets_are_in_the_content_addressed_store() {
     }
 
     assert!(counted > 100, "the store holds {counted} objects");
+}
+
+/// A damaged manifest-owned game file is detected and restored in place.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One repair scenario from detection to restoration.
+async fn a_damaged_client_jar_is_repaired_from_the_manifest() {
+    if !enabled() {
+        eprintln!("the end-to-end test is switched off");
+        return;
+    }
+    let _guard = E2E_LOCK.lock().await;
+
+    let paths = paths();
+    let mut service = service(&paths);
+    let manifest = service.manifest().await.expect("the manifest must come");
+    let version = service
+        .version(&manifest, MINECRAFT_VERSION)
+        .await
+        .expect("the version document must come");
+    let index = service
+        .asset_index(&version)
+        .await
+        .expect("the asset index must come");
+    if !service
+        .plan(&version, &index)
+        .expect("the existing game files must be checked before repair")
+        .is_empty()
+    {
+        installation().await;
+    }
+    let client = version
+        .downloads
+        .client
+        .as_ref()
+        .expect("the version must have a client jar");
+    let client_path = paths.version_dir(MINECRAFT_VERSION).join("client.jar");
+
+    std::fs::write(&client_path, b"deliberately damaged client jar")
+        .expect("the test must damage its isolated client jar");
+    let instance_dir = paths.instance_dir("repair-e2e");
+    std::fs::create_dir_all(&instance_dir).expect("the isolated instance directory must exist");
+    let state = Arc::new(
+        ml_desktop::state::AppState::new(
+            paths.clone(),
+            ml_core::Platform::new(ml_core::OsName::Windows, ml_core::OsArch::X86_64),
+        )
+        .expect("the desktop state must open for the repair test"),
+    );
+    state
+        .storage()
+        .instances()
+        .upsert(&ml_storage::Instance {
+            id: "repair-e2e".into(),
+            version_id: MINECRAFT_VERSION.into(),
+            name: "Repair E2E".into(),
+            game_dir: instance_dir.to_string_lossy().into_owned(),
+            java_path: None,
+            jvm_args: None,
+            created_at: "2026-11-06T00:00:00Z".into(),
+        })
+        .expect("the test instance must be recorded");
+    let app = tauri::test::mock_builder()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            ml_desktop::commands::repair::check_instance_files,
+            ml_desktop::commands::repair::repair_instance_files,
+        ])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("the mocked Tauri app must be built");
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+        .build()
+        .expect("the repair test webview must be built");
+    let checked = tauri::test::get_ipc_response(
+        &webview,
+        tauri::webview::InvokeRequest {
+            cmd: "check_instance_files".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "http://tauri.localhost".parse().unwrap(),
+            body: serde_json::json!({ "instanceId": "repair-e2e" }).into(),
+            headers: tauri::http::HeaderMap::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        },
+    )
+    .expect("the repair check IPC call must succeed")
+    .deserialize::<ml_desktop::commands::repair::RepairCheck>()
+    .expect("the repair check response must deserialize");
+    assert_eq!(checked.issues.len(), 1);
+    assert_eq!(checked.issues[0].kind, "client");
+    assert_eq!(checked.issues[0].file_name, "client.jar");
+
+    let result = tauri::test::get_ipc_response(
+        &webview,
+        tauri::webview::InvokeRequest {
+            cmd: "repair_instance_files".into(),
+            callback: tauri::ipc::CallbackFn(2),
+            error: tauri::ipc::CallbackFn(3),
+            url: "http://tauri.localhost".parse().unwrap(),
+            body: serde_json::json!({ "instanceId": "repair-e2e" }).into(),
+            headers: tauri::http::HeaderMap::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        },
+    )
+    .expect("the repair IPC call must succeed")
+    .deserialize::<ml_desktop::commands::repair::RepairResult>()
+    .expect("the repair response must deserialize");
+    assert_eq!(result.repaired_files, 1);
+    assert!(result.bytes_downloaded > 0);
+    ml_minecraft::install::verify_file(&client_path, &client.sha1)
+        .expect("the repaired client jar must match Mojang's SHA-1");
+    assert!(
+        service
+            .plan(&version, &index)
+            .expect("the final repair check must work")
+            .is_empty(),
+        "no manifest-owned file should remain damaged"
+    );
 }
 
 /// The file that holds the objects is the one the plan points at.

@@ -58,12 +58,21 @@ impl Coordinate {
             )));
         }
 
+        // NeoForge's installer writes Gradle-style coordinates with an
+        // `@jar` extension suffix on the version (`loader:4.0.24@jar`).
+        // The suffix is the extension, not part of the version: keeping
+        // it would build artifact paths that do not exist.
+        let (version, extension) = match version.split_once('@') {
+            Some((version, extension)) if !extension.is_empty() => (version, extension.to_string()),
+            _ => (version, "jar".to_string()),
+        };
+
         Ok(Self {
             group: group.to_string(),
             artifact: artifact.to_string(),
             version: version.to_string(),
             classifier: classifier.to_string(),
-            extension: "jar".to_string(),
+            extension,
         })
     }
 

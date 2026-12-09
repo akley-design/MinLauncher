@@ -140,11 +140,14 @@ impl AccountRepo {
                 params![id, now_iso8601()],
             )
             .map_err(|e| storage_error("cannot select account", &e))?;
+        if changed == 0 {
+            // The transaction is dropped without a commit, so the cleared
+            // selection comes back: an unknown id must not deselect
+            // everybody and leave no account selected.
+            return Err(Error::UnknownAccount(id.to_string()));
+        }
         tx.commit()
             .map_err(|e| storage_error("cannot commit transaction", &e))?;
-        if changed == 0 {
-            return Err(Error::UnknownVersion(id.to_string()));
-        }
         Ok(())
     }
 
@@ -154,6 +157,69 @@ impl AccountRepo {
         let changed = conn
             .execute("DELETE FROM accounts WHERE id = ?1", params![id])
             .map_err(|e| storage_error("cannot delete account", &e))?;
+        Ok(changed > 0)
+    }
+
+    /// Delete an account and apply its offline nickname-claim cleanup in one transaction.
+    ///
+    /// A reserved nickname is queued for release, while a rejected claim is
+    /// removed. Keeping both changes in one transaction prevents a failed
+    /// account deletion from changing the claim state on its own.
+    pub fn delete_with_claim_cleanup(&self, id: &str) -> Result<bool> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| storage_error("cannot start transaction", &e))?;
+        let kind = tx
+            .query_row(
+                "SELECT kind FROM accounts WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| storage_error("cannot read account", &e))?;
+        let Some(kind) = kind else {
+            return Ok(false);
+        };
+
+        // Match `kind_from_db`: unknown future values are treated as offline
+        // accounts by the launcher and must receive the same claim cleanup.
+        if !matches!(
+            kind.as_str(),
+            "microsoft" | "mojang" | "third_party" | "minlauncher"
+        ) {
+            let claim_status = tx
+                .query_row(
+                    "SELECT status FROM nickname_claims WHERE account_id = ?1",
+                    params![id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| storage_error("cannot read nickname claim", &e))?;
+            match claim_status.as_deref() {
+                Some("reserved") => {
+                    tx.execute(
+                        "UPDATE nickname_claims SET status = 'release_pending', updated_at = ?2 WHERE account_id = ?1",
+                        params![id, now_iso8601()],
+                    )
+                    .map_err(|e| storage_error("cannot queue nickname release", &e))?;
+                }
+                Some("conflict") => {
+                    tx.execute(
+                        "DELETE FROM nickname_claims WHERE account_id = ?1",
+                        params![id],
+                    )
+                    .map_err(|e| storage_error("cannot clear nickname conflict", &e))?;
+                }
+                _ => {}
+            }
+        }
+
+        let changed = tx
+            .execute("DELETE FROM accounts WHERE id = ?1", params![id])
+            .map_err(|e| storage_error("cannot delete account", &e))?;
+        tx.commit()
+            .map_err(|e| storage_error("cannot commit account deletion", &e))?;
         Ok(changed > 0)
     }
 
@@ -240,6 +306,24 @@ mod tests {
     }
 
     #[test]
+    fn selecting_an_unknown_account_leaves_the_selection_alone() {
+        let (_db, repo) = repo();
+        repo.upsert(&Account::new("a", "u1", "Alpha", AccountType::Offline))
+            .unwrap();
+        repo.set_selected("a").unwrap();
+
+        let error = repo.set_selected("missing").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown account"),
+            "the error must name the account, not a game version: {error}"
+        );
+
+        // The selection survives: a wrong id must not deselect everybody.
+        let selected = repo.selected().unwrap().unwrap();
+        assert_eq!(selected.id, "a");
+    }
+
+    #[test]
     fn offline_account_is_offline_capable() {
         let (_db, repo) = repo();
         repo.upsert(&Account::new("a", "u1", "Alpha", AccountType::Offline))
@@ -255,5 +339,52 @@ mod tests {
         assert!(repo.delete("a").unwrap());
         assert!(!repo.delete("a").unwrap());
         assert!(repo.get("a").unwrap().is_none());
+    }
+
+    #[test]
+    fn deleting_offline_account_and_releasing_nickname_are_atomic() {
+        let (_db, repo) = repo();
+        repo.upsert(&Account::new("a", "u1", "Alpha", AccountType::Offline))
+            .unwrap();
+        let conn = repo.conn().unwrap();
+        conn.execute(
+            "INSERT INTO nickname_claims (account_id, nickname, status, updated_at) VALUES ('a', 'Alpha', 'reserved', 'now')",
+            [],
+        )
+        .unwrap();
+
+        assert!(repo.delete_with_claim_cleanup("a").unwrap());
+        assert!(repo.get("a").unwrap().is_none());
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM nickname_claims WHERE account_id = 'a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "release_pending");
+    }
+
+    #[test]
+    fn deleting_offline_account_clears_a_conflicting_nickname_claim() {
+        let (_db, repo) = repo();
+        repo.upsert(&Account::new("a", "u1", "Alpha", AccountType::Offline))
+            .unwrap();
+        let conn = repo.conn().unwrap();
+        conn.execute(
+            "INSERT INTO nickname_claims (account_id, nickname, status, updated_at) VALUES ('a', 'Alpha', 'conflict', 'now')",
+            [],
+        )
+        .unwrap();
+
+        assert!(repo.delete_with_claim_cleanup("a").unwrap());
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM nickname_claims WHERE account_id = 'a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

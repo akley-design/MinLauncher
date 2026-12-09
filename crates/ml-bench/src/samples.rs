@@ -250,6 +250,31 @@ pub fn append(
     file.write(&scenario_file(paths, scenario))
 }
 
+/// Append a diagnostic series that is not one of the product comparison metrics.
+///
+/// Named samples stay in the scenario JSON for profiling and A/B reports,
+/// but are not imported as a fixed metric or shown as a product target.
+pub fn append_named(
+    paths: &AppPaths,
+    scenario: &str,
+    name: &str,
+    sample: f64,
+    meta: &Meta,
+) -> Result<()> {
+    std::fs::create_dir_all(&paths.benchmarks_dir)
+        .map_err(|error| Error::io(&paths.benchmarks_dir, error))?;
+
+    let mut file = of_scenario(paths, scenario);
+    file.meta = meta.clone();
+    file.scenario = Some(scenario.to_string());
+    file.samples
+        .entry(name.to_string())
+        .or_default()
+        .push(sample);
+
+    file.write(&scenario_file(paths, scenario))
+}
+
 /// The measurements the launcher took itself, read from the database.
 ///
 /// The launcher measures the metrics that only it can see: the length
@@ -484,6 +509,30 @@ mod tests {
         assert_eq!(series.len(), 2);
         assert!((series.mean().unwrap() - 120_500.0).abs() < 1e-6);
         assert_eq!(file.scenario.as_deref(), Some("1.21.4"));
+    }
+
+    #[test]
+    fn a_diagnostic_series_is_preserved_without_becoming_a_product_metric() {
+        let (_dir, paths) = paths();
+        let meta = Meta::of_this_machine();
+
+        append_named(
+            &paths,
+            "in_game/balanced",
+            "first_frame_after_jvm_ms",
+            123.5,
+            &meta,
+        )
+        .unwrap();
+
+        let file = of_scenario(&paths, "in_game/balanced");
+        assert_eq!(file.samples["first_frame_after_jvm_ms"], vec![123.5]);
+        assert!(
+            !file
+                .metrics()
+                .iter()
+                .any(|metric| metric.as_str() == "first_frame_after_jvm_ms")
+        );
     }
 
     #[test]

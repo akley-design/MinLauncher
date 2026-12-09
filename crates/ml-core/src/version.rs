@@ -132,6 +132,15 @@ pub fn comparable(version_id: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
+/// Whether a version id is inside the range the launcher supports:
+/// releases from `1.7.5` through `26.3`, inclusive. Snapshots compare by
+/// their numeric core, so `26.4-snapshot-…` is outside and `1.7.4` is too.
+#[must_use]
+pub fn in_supported_range(version_id: &str) -> bool {
+    let key = comparable(version_id);
+    ((1, 7, 5)..=(26, 3, 0)).contains(&key)
+}
+
 /// Metadata about a Minecraft version that the launcher persists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionMeta {
@@ -192,6 +201,17 @@ mod tests {
         assert_eq!(comparable("26.3"), (26, 3, 0));
         assert_eq!(comparable("26.4-snapshot-4"), (26, 4, 0));
         assert_eq!(comparable("rd-132211"), (0, 0, 0));
+    }
+
+    #[test]
+    fn supported_range_is_1_7_5_through_26_3_inclusive() {
+        assert!(!in_supported_range("1.7.4"));
+        assert!(in_supported_range("1.7.5"));
+        assert!(in_supported_range("1.20.1"));
+        assert!(in_supported_range("26.3"));
+        assert!(!in_supported_range("26.4-snapshot-4"));
+        assert!(in_supported_range("26.1.2"));
+        assert!(!in_supported_range("1.6.4"));
     }
 
     #[test]

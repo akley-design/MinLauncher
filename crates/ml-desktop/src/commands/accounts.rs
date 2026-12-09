@@ -62,7 +62,7 @@ pub async fn redeem_minecraft_handoff(
     if parsed.scheme() != "https"
         || parsed
             .host_str()
-            .is_none_or(|host| !host.ends_with(".supabase.co"))
+            .is_none_or(|host| !is_supabase_functions_host(host))
         || !parsed
             .path()
             .ends_with("/functions/v1/redeem-minecraft-handoff")
@@ -181,6 +181,24 @@ pub async fn redeem_minecraft_handoff(
             })?;
     }
     list_accounts(state)
+}
+
+/// Whether a host is a Supabase Functions host of exactly one project.
+///
+/// `ends_with(".supabase.co")` alone trusts *any* project — including one
+/// owned by an attacker (`evil.supabase.co`) — and nested subdomains.
+/// The handoff secrets come from whoever answers, so only the single-label
+/// `<project-ref>.supabase.co` shape is accepted.
+fn is_supabase_functions_host(host: &str) -> bool {
+    let Some(project) = host.strip_suffix(".supabase.co") else {
+        return false;
+    };
+    !project.is_empty()
+        && project.len() <= 64
+        && !project.contains('.')
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Validate a proposed offline nickname and return its stable identity.
@@ -553,18 +571,23 @@ pub fn list_accounts(state: State<'_, SharedState>) -> IpcResult<AccountList> {
 }
 
 /// The account that is selected.
-///
-/// # Errors
-/// Fails when the database cannot be read.
-#[tauri::command]
-pub fn selected_account(state: State<'_, SharedState>) -> IpcResult<Option<Account>> {
-    state.storage().accounts().selected().map_err(|error| {
+pub(crate) fn selected(storage: &ml_storage::Storage) -> IpcResult<Option<Account>> {
+    storage.accounts().selected().map_err(|error| {
         IpcError::with_detail(
             ErrorCode::Storage,
             "cannot read the accounts",
             error.to_string(),
         )
     })
+}
+
+/// The account that is selected.
+///
+/// # Errors
+/// Fails when the database cannot be read.
+#[tauri::command]
+pub fn selected_account(state: State<'_, SharedState>) -> IpcResult<Option<Account>> {
+    selected(state.storage())
 }
 
 /// Select the account the game is started with.
@@ -619,76 +642,77 @@ pub fn select_account(account_id: String, state: State<'_, SharedState>) -> IpcR
 /// change.
 #[tauri::command]
 pub fn remove_account(account_id: String, state: State<'_, SharedState>) -> IpcResult<AccountList> {
-    let storage = state.storage();
+    remove_account_from_storage(state.storage(), &account_id)?;
+    list_accounts(state)
+}
 
-    let account = storage
-        .accounts()
-        .get(&account_id)
-        .map_err(|error| {
-            IpcError::with_detail(
-                ErrorCode::Storage,
-                "cannot read the account",
-                error.to_string(),
-            )
-        })?
-        .ok_or_else(|| IpcError::not_found(format!("there is no account `{account_id}`")))?;
-    if account.kind == AccountType::Offline {
-        let claim_status = storage
-            .nickname_claims()
-            .map_err(|error| {
-                IpcError::with_detail(
-                    ErrorCode::Storage,
-                    "cannot read nickname status",
-                    error.to_string(),
-                )
-            })?
-            .into_iter()
-            .find(|claim| claim.account_id == account_id)
-            .map(|claim| claim.status);
-        match claim_status.as_deref() {
-            Some("reserved") => {
-                storage
-                    .nickname_claim_queue_release(&account_id)
-                    .map_err(|error| {
-                        IpcError::with_detail(
-                            ErrorCode::Storage,
-                            "cannot queue nickname release",
-                            error.to_string(),
-                        )
-                    })?;
-            }
-            Some("conflict") => {
-                storage
-                    .nickname_claim_remove(&account_id)
-                    .map_err(|error| {
-                        IpcError::with_detail(
-                            ErrorCode::Storage,
-                            "cannot clear nickname conflict",
-                            error.to_string(),
-                        )
-                    })?;
-            }
-            _ => {}
-        }
-    }
-
-    let removed = storage.accounts().delete(&account_id).map_err(|error| {
+/// Remove an account's credentials before its database row, restoring them
+/// if the transactional database deletion fails.
+fn remove_account_from_storage(storage: &ml_storage::Storage, account_id: &str) -> IpcResult<()> {
+    let account = storage.accounts().get(account_id).map_err(|error| {
         IpcError::with_detail(
             ErrorCode::Storage,
-            "cannot remove the account",
+            "cannot read the account",
             error.to_string(),
         )
     })?;
-
-    if !removed {
+    if account.is_none() {
         return Err(IpcError::not_found(format!(
             "there is no account `{account_id}`"
         )));
     }
 
-    let _ = storage.secrets().remove(&account_id);
+    let removed_secrets = storage.secrets().take(account_id).map_err(|error| {
+        IpcError::with_detail(
+            ErrorCode::Storage,
+            "cannot remove the account credentials",
+            error.to_string(),
+        )
+    })?;
 
-    list_accounts(state)
+    match storage.accounts().delete_with_claim_cleanup(account_id) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let restore_error = restore_account_secrets(storage, removed_secrets);
+            match restore_error {
+                Some(error) => Err(IpcError::with_detail(
+                    ErrorCode::Storage,
+                    "the account disappeared while it was being removed",
+                    format!("could not restore its credentials: {error}"),
+                )),
+                None => Err(IpcError::not_found(format!(
+                    "there is no account `{account_id}`"
+                ))),
+            }
+        }
+        Err(error) => {
+            let restore_error = restore_account_secrets(storage, removed_secrets);
+            let detail = match restore_error {
+                Some(restore_error) => {
+                    format!("{error}; restoring the credentials also failed: {restore_error}")
+                }
+                None => error.to_string(),
+            };
+            Err(IpcError::with_detail(
+                ErrorCode::Storage,
+                "cannot remove the account",
+                detail,
+            ))
+        }
+    }
+}
+
+/// Restore credentials after the account row could not be deleted.
+fn restore_account_secrets(
+    storage: &ml_storage::Storage,
+    secrets: Option<ml_core::AccountSecrets>,
+) -> Option<String> {
+    let secrets = secrets?;
+    storage
+        .secrets()
+        .put(secrets)
+        .err()
+        .map(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -749,6 +773,49 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_credentials_prevent_account_and_nickname_deletion() {
+        let (_dir, state) = state();
+        let storage = state.storage();
+        let account = Account::new("offline-1", "uuid-1", "Steve", AccountType::Offline);
+        storage.accounts().upsert(&account).unwrap();
+        storage
+            .nickname_claim_set(&account.id, &account.username, "reserved")
+            .unwrap();
+        let secrets_path = storage.secrets().path().to_path_buf();
+        let damaged_file = r#"{"unrecognized":"document"}"#;
+        std::fs::write(&secrets_path, damaged_file).unwrap();
+
+        let error = remove_account_from_storage(storage, &account.id).unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert!(storage.accounts().get(&account.id).unwrap().is_some());
+        let claims = storage.nickname_claims().unwrap();
+        assert_eq!(claims[0].status, "reserved");
+        assert_eq!(std::fs::read_to_string(secrets_path).unwrap(), damaged_file);
+    }
+
+    #[test]
+    fn deleting_offline_account_releases_claim_without_creating_empty_secrets_file() {
+        let (_dir, state) = state();
+        let storage = state.storage();
+        let account = Account::new("offline-1", "uuid-1", "Steve", AccountType::Offline);
+        storage.accounts().upsert(&account).unwrap();
+        storage
+            .nickname_claim_set(&account.id, &account.username, "reserved")
+            .unwrap();
+        let secrets_path = storage.secrets().path().to_path_buf();
+
+        remove_account_from_storage(storage, &account.id).unwrap();
+
+        assert!(storage.accounts().get(&account.id).unwrap().is_none());
+        assert_eq!(
+            storage.nickname_claims().unwrap()[0].status,
+            "release_pending"
+        );
+        assert!(!secrets_path.exists());
+    }
+
+    #[test]
     fn a_microsoft_reauth_replaces_local_secrets_without_refresh_tokens() {
         let (_dir, state) = state();
         let storage = state.storage();
@@ -785,6 +852,17 @@ mod tests {
         assert_eq!(secrets.expires_at, Some(200));
         assert_eq!(secrets.refresh_token, None);
         assert_eq!(secrets.client_token, None);
+    }
+
+    #[test]
+    fn only_single_label_supabase_hosts_are_trusted() {
+        // A5: an attacker answers from their own Supabase project.
+        assert!(is_supabase_functions_host("abcdef123456.supabase.co"));
+        assert!(!is_supabase_functions_host("supabase.co"));
+        assert!(!is_supabase_functions_host("evil.supabase.co.attacker.com"));
+        assert!(!is_supabase_functions_host("a.b.supabase.co"));
+        assert!(!is_supabase_functions_host("ABC.supabase.co"));
+        assert!(!is_supabase_functions_host("evil_supabase.co"));
     }
 
     #[test]

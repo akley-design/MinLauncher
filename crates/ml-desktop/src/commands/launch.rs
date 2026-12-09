@@ -27,6 +27,7 @@ use ml_minecraft::mod_meta::{ModFit, fit_of_mod};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::commands::minboost::InstanceJvmSettings;
 use crate::error::{ErrorCode, IpcError, IpcResult};
 use crate::state::SharedState;
 
@@ -40,6 +41,18 @@ pub struct RunningGame {
     pub pid: Option<u32>,
     /// The version that is running.
     pub version_id: String,
+    /// The instance used by this run, when it is not the default profile.
+    #[serde(default)]
+    pub instance_id: Option<String>,
+    /// The display name of the selected instance.
+    #[serde(default)]
+    pub instance_name: Option<String>,
+    /// Run identifier of a player-started benchmark, when this launch is one.
+    #[serde(default)]
+    pub benchmark_run_id: Option<String>,
+    /// Launcher preparation time used by an interactive benchmark.
+    #[serde(default)]
+    pub benchmark_prepare_ms: Option<u64>,
     /// The command line the game was started with.
     pub command: String,
     /// When the game was started, in milliseconds since the epoch.
@@ -75,6 +88,24 @@ pub struct LaunchOptions {
     /// A Java executable that overrides the one of the launcher.
     #[serde(default)]
     pub java_path: Option<String>,
+    /// The address of a server to join right after the game starts.
+    ///
+    /// The argument is passed only when the version declares the quick
+    /// play in its own document; older versions start at the menu.
+    #[serde(default)]
+    pub quick_play_multiplayer: Option<String>,
+    /// Attach a fresh benchmark agent to this managed-instance launch.
+    #[serde(default)]
+    pub benchmark_mode: bool,
+    /// Override the saved JVM profile for this benchmark run only.
+    #[serde(default)]
+    pub benchmark_flags_profile: Option<ml_core::FlagsProfile>,
+    /// Campaign whose expected profile and frozen settings govern this run.
+    #[serde(default)]
+    pub benchmark_campaign_id: Option<String>,
+    /// Zero-based run slot expected by the campaign.
+    #[serde(default)]
+    pub benchmark_campaign_step: Option<u32>,
 }
 
 /// Start the game.
@@ -87,16 +118,100 @@ pub struct LaunchOptions {
 pub async fn launch_game(
     app: AppHandle,
     state: State<'_, SharedState>,
-    options: LaunchOptions,
+    mut options: LaunchOptions,
 ) -> IpcResult<LaunchResult> {
     let started_at = std::time::Instant::now();
 
-    if state.running().is_some() {
-        return Err(IpcError::invalid("the game is already running"));
-    }
+    // Only one launch is prepared at a time. A check of the running state
+    // alone is not enough: two calls that run at once would both pass it,
+    // both start a game, and the watcher of each would then clear the
+    // running state while the other game is still up.
+    let _launch = state.begin_launch()?;
     // The folder cannot move while a launch is being prepared, and a
     // launch cannot start in the middle of a move.
     let _activity = state.begin_activity()?;
+
+    let (benchmark_campaign, benchmark_campaign_step) = match (
+        options.benchmark_campaign_id.as_deref(),
+        options.benchmark_campaign_step,
+    ) {
+        (Some(campaign_id), Some(step)) => {
+            if !options.benchmark_mode {
+                return Err(IpcError::invalid(
+                    "a benchmark campaign can only be used for a benchmark launch",
+                ));
+            }
+            let campaign = state
+                .storage()
+                .benchmarks()
+                .get_campaign(campaign_id)
+                .map_err(|error| {
+                    IpcError::with_detail(
+                        ErrorCode::Storage,
+                        "cannot read the benchmark campaign",
+                        error.to_string(),
+                    )
+                })?
+                .ok_or_else(|| IpcError::not_found("the benchmark campaign no longer exists"))?;
+            let expected_profile = campaign
+                .next_profile()
+                .ok_or_else(|| IpcError::invalid("the benchmark campaign is complete"))?;
+            let expected_flags = match expected_profile {
+                "default" => ml_core::FlagsProfile::Default,
+                "measured" => ml_core::FlagsProfile::Measured,
+                _ => return Err(IpcError::invalid("the campaign JVM profile is invalid")),
+            };
+            if campaign.status != "active"
+                || step != campaign.next_run_index
+                || options.instance_id.as_deref() != Some(campaign.instance_id.as_str())
+                || options.version_id != campaign.game_version
+                || options.width != Some(campaign.resolution_width)
+                || options.height != Some(campaign.resolution_height)
+                || options
+                    .benchmark_flags_profile
+                    .is_some_and(|profile| profile != expected_flags)
+            {
+                return Err(IpcError::invalid(
+                    "the launch does not match the active campaign's next run",
+                ));
+            }
+            options.benchmark_flags_profile = Some(expected_flags);
+            (Some(campaign), Some(step))
+        }
+        (None, None) => (None, None),
+        _ => {
+            return Err(IpcError::invalid(
+                "the benchmark campaign identifier and run step must be provided together",
+            ));
+        }
+    };
+
+    let benchmark_run_id = if options.benchmark_mode {
+        if options.instance_id.is_none() {
+            return Err(IpcError::invalid(
+                "choose a MinLauncher instance before starting a benchmark",
+            ));
+        }
+        if options
+            .width
+            .is_none_or(|width| !(320..=7680).contains(&width))
+            || options
+                .height
+                .is_none_or(|height| !(200..=4320).contains(&height))
+        {
+            return Err(IpcError::invalid(
+                "choose a fixed benchmark resolution between 320×200 and 7680×4320",
+            ));
+        }
+        Some(uuid::Uuid::new_v4().to_string())
+    } else {
+        None
+    };
+    if options.benchmark_flags_profile.is_some() && !options.benchmark_mode {
+        return Err(IpcError::invalid(
+            "a JVM profile override is only valid for a benchmark launch",
+        ));
+    }
 
     // --- the account and the version --------------------------------
     let (account, meta) = read_context(&state, &options)?;
@@ -121,6 +236,23 @@ pub async fn launch_game(
         &meta,
         &options,
     )?;
+    if let Some(run_id) = benchmark_run_id.as_deref() {
+        let agent =
+            crate::commands::agent::prepare_for_benchmark(&paths, run_id).ok_or_else(|| {
+                IpcError::new(
+                    ErrorCode::Launch,
+                    "the Java benchmark agent is unavailable; install the agent and try again",
+                )
+            })?;
+        let control = crate::commands::agent::benchmark_control_directory(&paths, run_id)
+            .ok_or_else(|| IpcError::invalid("the benchmark run identifier is invalid"))?;
+        request.agent_jar = Some(agent.jar);
+        request.agent_report = Some(agent.report);
+        request.extra_jvm_args.push(format!(
+            "-Dminlaucher.agent.benchmark.control={}",
+            control.display()
+        ));
+    }
     tracing::debug!(target: "minlaucher::performance", phase = "launch_request", version = %meta.id, elapsed_ms = phase_started.elapsed().as_millis());
 
     if account.kind == ml_core::AccountType::Microsoft {
@@ -175,7 +307,7 @@ pub async fn launch_game(
     // version of the game the loader does not support is started without
     // it, and the game is a little slower but works.
     let phase_started = std::time::Instant::now();
-    prepare_loader(&state, &mut request, &meta.id).await;
+    let loader_warmup = prepare_loader(&state, &mut request, &meta.id);
     tracing::debug!(target: "minlaucher::performance", phase = "prepare_loader", version = %meta.id, elapsed_ms = phase_started.elapsed().as_millis());
 
     // The scenario of the run is known now: the preset of the mod that
@@ -205,6 +337,33 @@ pub async fn launch_game(
 
     let command_line = prepared.display();
 
+    let selected_instance = match options.instance_id.as_deref() {
+        Some(instance_id) => state
+            .storage()
+            .instances()
+            .get(instance_id)
+            .map_err(|error| {
+                IpcError::with_detail(
+                    ErrorCode::Storage,
+                    "cannot read the selected instance",
+                    error.to_string(),
+                )
+            })?,
+        None => None,
+    };
+
+    if let Some(run_id) = benchmark_run_id.as_deref() {
+        crate::commands::benchmarks::prepare_interactive_run(
+            &paths,
+            run_id,
+            &request,
+            selected_instance.as_ref(),
+            launch_config.optimization.profile.as_str(),
+            benchmark_campaign.as_ref(),
+            benchmark_campaign_step,
+        )?;
+    }
+
     let supervisor = Supervisor::new(prepared.command);
     let phase_started = std::time::Instant::now();
     let process = supervisor.start().map_err(|error| {
@@ -216,9 +375,38 @@ pub async fn launch_game(
     })?;
     tracing::debug!(target: "minlaucher::performance", phase = "spawn_game_process", version = %meta.id, elapsed_ms = phase_started.elapsed().as_millis());
 
+    if let Some(requested) = loader_warmup {
+        let paths = state.paths();
+        let version_id = meta.id.clone();
+        if let Some(guard) = crate::commands::fabric::claim_loader_warmup(&paths, &version_id) {
+            let platform = state.platform();
+            tracing::info!("preparing the optional loader for {version_id} in the background");
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = crate::commands::fabric::warm_loader_cache(
+                    &paths,
+                    platform,
+                    &version_id,
+                    &requested,
+                )
+                .await
+                {
+                    tracing::warn!("cannot prepare the optional loader for {version_id}: {error}");
+                }
+                drop(guard);
+            });
+        }
+    }
+
+    let prepare_ms = started_at.elapsed().as_millis() as u64;
     let game = RunningGame {
         pid: process.id(),
         version_id: meta.id.clone(),
+        instance_id: selected_instance
+            .as_ref()
+            .map(|instance| instance.id.clone()),
+        instance_name: selected_instance.map(|instance| instance.name),
+        benchmark_run_id: benchmark_run_id.clone(),
+        benchmark_prepare_ms: benchmark_run_id.as_ref().map(|_| prepare_ms),
         command: command_line.clone(),
         started_at: chrono::Utc::now().timestamp_millis(),
     };
@@ -242,14 +430,12 @@ pub async fn launch_game(
         process,
         game: game.clone(),
         report_path: request.agent_report.clone(),
+        benchmark_run_id,
         scenario,
         run_flag,
     }));
 
-    Ok(LaunchResult {
-        game,
-        prepare_ms: started_at.elapsed().as_millis() as u64,
-    })
+    Ok(LaunchResult { game, prepare_ms })
 }
 
 fn minecraft_token_needs_sign_in(expires_at: Option<i64>, now: i64) -> bool {
@@ -306,6 +492,8 @@ struct Watch {
     game: RunningGame,
     /// Where the agent writes its report.
     report_path: Option<PathBuf>,
+    /// Interactive runs are persisted by the benchmark sampler.
+    benchmark_run_id: Option<String>,
     /// The scenario the measurements of the run are stored under.
     scenario: String,
     /// The flag that says the player stopped the game.
@@ -324,11 +512,13 @@ async fn watch_game(watch: Watch) {
         process,
         game,
         report_path,
+        benchmark_run_id,
         scenario,
         run_flag,
     } = watch;
 
     let policy = restart_policy(&state);
+    let mut last_started_at = game.started_at;
 
     // The game is started again when it falls over. The frontend is
     // told about it, so that the player is not left in front of a
@@ -338,9 +528,14 @@ async fn watch_game(watch: Watch) {
         let started = RunningGame {
             pid,
             version_id: game.version_id.clone(),
+            instance_id: game.instance_id.clone(),
+            instance_name: game.instance_name.clone(),
+            benchmark_run_id: game.benchmark_run_id.clone(),
+            benchmark_prepare_ms: game.benchmark_prepare_ms,
             command: game.command.clone(),
             started_at: chrono::Utc::now().timestamp_millis(),
         };
+        last_started_at = started.started_at;
         state.set_running(Some(started.clone()));
         let _ = app.emit(GAME_EVENT, &GameEvent::Started { game: started });
         tracing::info!("the game was started again, attempt {attempt}");
@@ -368,16 +563,34 @@ async fn watch_game(watch: Watch) {
         .await;
     state.set_running(None);
 
+    if let Some(run_id) = benchmark_run_id.as_deref() {
+        let paths = state.paths();
+        if let Some(directory) = crate::commands::agent::benchmark_run_directory(&paths, run_id) {
+            let completed = report_path
+                .as_deref()
+                .and_then(ml_launch::read_report)
+                .and_then(|report| report.benchmark_window)
+                .is_some_and(|window| window.complete);
+            if !completed {
+                let _ = std::fs::write(directory.join("control").join("game-ended"), b"1");
+            }
+        }
+    }
+
     // The agent writes its report when the game ends, and it is read
     // now that the game is gone. What it says becomes the measurements
     // of the metrics M5 and M6.
-    if let Some(path) = report_path {
+    if benchmark_run_id.is_none()
+        && let Some(path) = report_path
+    {
         store_agent_report(&state, &path, &scenario);
     }
 
     let stopped = run_flag.load(Ordering::Relaxed);
     let event = GameEvent::Exited {
         version_id: game.version_id.clone(),
+        instance_id: game.instance_id.clone(),
+        started_at: last_started_at,
         success: status.as_ref().is_ok_and(ml_launch::ExitStatus::is_success),
         code: status.as_ref().ok().and_then(|status| status.code),
         stopped,
@@ -424,6 +637,12 @@ fn store_agent_report(state: &SharedState, path: &std::path::Path, scenario: &st
     let mut meta = ml_bench::Meta::of_this_machine();
     meta.set("frames", report.frames.to_string());
     meta.set("agent", "minlaucher-agent");
+    if let Some(first_frame_ms) = report.first_frame_after_jvm_ms
+        && first_frame_ms.is_finite()
+        && first_frame_ms > 0.0
+    {
+        meta.set("first_frame_after_agent_ms", first_frame_ms.to_string());
+    }
     if measurements.heap_mib > 0.0 {
         meta.set("heap_mib", measurements.heap_mib.to_string());
     }
@@ -445,6 +664,19 @@ fn store_agent_report(state: &SharedState, path: &std::path::Path, scenario: &st
         if let Err(error) = ml_bench::samples::append(&paths, scenario, metric, sample, &meta) {
             tracing::warn!("the measurement of {} was not written: {error}", metric);
         }
+    }
+    if let Some(first_frame_ms) = report.first_frame_after_jvm_ms
+        && first_frame_ms.is_finite()
+        && first_frame_ms > 0.0
+        && let Err(error) = ml_bench::samples::append_named(
+            &paths,
+            scenario,
+            "first_frame_after_jvm_ms",
+            first_frame_ms,
+            &meta,
+        )
+    {
+        tracing::warn!("cannot save the first-frame measurement: {error}");
     }
 
     // The JSON file is the source of truth for the whole run series. The
@@ -517,6 +749,10 @@ pub enum GameEvent {
     Exited {
         /// The version that was running.
         version_id: String,
+        /// The instance that was launched, when it is managed by the launcher.
+        instance_id: Option<String>,
+        /// Start time of the final process in this run, in Unix milliseconds.
+        started_at: i64,
         /// Whether the game ended with a zero exit code.
         success: bool,
         /// The exit code, when the platform gives one.
@@ -596,6 +832,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Everything that has to be known before the game can start is put
 /// together here: the version document, the Java runtime, the libraries
 /// and the session.
+#[allow(clippy::too_many_lines)] // The launch request is assembled once, from one set of inputs.
 pub fn build_request_from(
     storage: &ml_storage::Storage,
     paths: &AppPaths,
@@ -631,7 +868,25 @@ pub fn build_request_from(
     let version = ml_minecraft::version::VersionJson::parse(&version_bytes)?;
 
     // --- the java runtime -------------------------------------------
-    let java = find_java(paths, meta, options.java_path.as_deref())?;
+    let instance = options
+        .instance_id
+        .as_deref()
+        .map(|id| storage.instances().get(id))
+        .transpose()
+        .map_err(|error| {
+            IpcError::with_detail(
+                ErrorCode::Storage,
+                "cannot read the instance settings",
+                error.to_string(),
+            )
+        })?
+        .flatten();
+    let java_override = options.java_path.as_deref().or_else(|| {
+        instance
+            .as_ref()
+            .and_then(|value| value.java_path.as_deref())
+    });
+    let java = find_java(paths, meta, java_override)?;
 
     // --- the libraries ----------------------------------------------
     //
@@ -642,13 +897,93 @@ pub fn build_request_from(
     let libraries = version.resolve_libraries(platform, Some(&meta.id));
 
     // --- the session ------------------------------------------------
-    let session = build_session(paths, account, meta, options);
+    let session = build_session(paths, account, meta, options)?;
 
     // --- the agent --------------------------------------------------
     //
     // The agent measures the game from the inside. It is optional: a
     // game without it runs perfectly well, it is only not measured.
     let agent = agent_for(paths, config, &meta.id);
+
+    let mut effective_config = config.clone();
+    if config.jvm.flags_profile == ml_core::FlagsProfile::Auto
+        && options.benchmark_flags_profile.is_none()
+    {
+        let has_measured_evidence = instance
+            .as_ref()
+            .map(|value| crate::commands::minboost::recommend_flags_for_instance(storage, value))
+            .transpose()?
+            .is_some_and(|result| result.recommendation.is_some());
+        effective_config.jvm.flags_profile = if has_measured_evidence
+            && !ml_core::jvmflags::adjustment_for_hardware(
+                ml_core::FlagsProfile::Measured,
+                &meta.id,
+                std::env::consts::OS,
+                crate::commands::benchmarks::processor_model().as_deref(),
+                meta.java_component.as_deref(),
+                java.major_version,
+            )
+            .is_empty()
+        {
+            ml_core::FlagsProfile::Measured
+        } else {
+            ml_core::FlagsProfile::Default
+        };
+    }
+    let measured_profile_supported = !ml_core::jvmflags::adjustment_for_hardware(
+        ml_core::FlagsProfile::Measured,
+        &meta.id,
+        std::env::consts::OS,
+        crate::commands::benchmarks::processor_model().as_deref(),
+        meta.java_component.as_deref(),
+        java.major_version,
+    )
+    .is_empty();
+    effective_config.jvm.flags_profile = resolve_benchmark_flags_profile(
+        effective_config.jvm.flags_profile,
+        options.benchmark_flags_profile,
+        options.benchmark_mode,
+        measured_profile_supported,
+    )?;
+    let mut extra_jvm_args = extra_jvm_args_from(
+        &effective_config,
+        &meta.id,
+        crate::commands::benchmarks::processor_model().as_deref(),
+        meta.java_component.as_deref(),
+        java.major_version,
+    );
+    let instance_jvm_settings = instance
+        .as_ref()
+        .and_then(|value| value.jvm_args.as_deref())
+        .map(|raw| {
+            serde_json::from_str::<InstanceJvmSettings>(raw).map_err(|error| {
+                IpcError::with_detail(
+                    ErrorCode::Storage,
+                    "instance optimization settings are invalid",
+                    error.to_string(),
+                )
+            })
+        })
+        .transpose()?;
+    if let Some(settings) = &instance_jvm_settings {
+        apply_instance_jvm_settings(&mut extra_jvm_args, settings)?;
+    }
+    let instance_heap = instance_jvm_settings
+        .as_ref()
+        .map_or("", |settings| settings.max_heap.as_str());
+    if config.jvm.max_heap.is_empty()
+        && instance_heap.is_empty()
+        && let Some(instance) = instance.as_ref()
+    {
+        let recommendation =
+            crate::commands::minboost::recommend_heap_for_instance(storage, instance)?;
+        apply_heap_recommendation(
+            &mut extra_jvm_args,
+            &config.jvm.max_heap,
+            instance_heap,
+            recommendation.recommendation.as_ref(),
+        );
+    }
 
     Ok(LaunchRequest {
         version,
@@ -657,12 +992,31 @@ pub fn build_request_from(
         session,
         client_jar: paths.version_dir(&meta.id).join("client.jar"),
         library_directory: library_directory(paths),
-        extra_jvm_args: extra_jvm_args_from(config),
+        extra_jvm_args,
         agent_jar: agent.as_ref().map(|agent| agent.jar.clone()),
         agent_report: agent.as_ref().map(|agent| agent.report.clone()),
         loader: None,
         mod_jars: Vec::new(),
     })
+}
+
+fn resolve_benchmark_flags_profile(
+    configured: ml_core::FlagsProfile,
+    requested: Option<ml_core::FlagsProfile>,
+    benchmark_mode: bool,
+    measured_profile_supported: bool,
+) -> IpcResult<ml_core::FlagsProfile> {
+    if requested.is_some() && !benchmark_mode {
+        return Err(IpcError::invalid(
+            "a JVM profile override is only valid for a benchmark launch",
+        ));
+    }
+    if requested == Some(ml_core::FlagsProfile::Measured) && !measured_profile_supported {
+        return Err(IpcError::invalid(
+            "the measured JVM profile is unavailable for this Minecraft, Java runtime, or PC",
+        ));
+    }
+    Ok(requested.unwrap_or(configured))
 }
 
 /// Put the loader in front of the game, when everything is ready for it.
@@ -672,65 +1026,74 @@ pub fn build_request_from(
 /// be down, and the jar of the mod may not be built yet. In every one of
 /// those cases the game is started without the loader, and the launcher
 /// says why in its log.
-async fn prepare_loader(state: &SharedState, request: &mut LaunchRequest, version_id: &str) {
+fn prepare_loader(
+    state: &SharedState,
+    request: &mut LaunchRequest,
+    version_id: &str,
+) -> Option<String> {
     if version_id.contains("-forge-")
+        || version_id.contains("-neoforge-")
         || version_id.starts_with("fabric-loader-")
         || request.version.main_class.as_deref()
             == Some("cpw.mods.bootstraplauncher.BootstrapLauncher")
     {
         tracing::info!("the selected profile already provides its mod loader");
-        return;
+        return None;
     }
     let Ok(config) = state.storage().load_settings() else {
-        return;
+        return None;
     };
 
     if !config.mods.enabled {
         tracing::info!("the mod of the launcher is switched off");
-        return;
+        return None;
     }
 
-    // The loader needs a version of the game it supports. The answers of
-    // the project are kept on the disk, so that the second launch of a
-    // version does not wait for a server that may be slow or down.
+    // Preparing an optional loader must not hold the game's launch on the
+    // network or on a missing library. Use only fresh metadata and jars
+    // that are already on disk; a cold cache starts the installed game
+    // without the optional loader.
     let paths = state.paths();
     let cache = crate::commands::fabric::LoaderCache::new(&paths);
 
-    let Some(loader_version) = crate::commands::fabric::loader_version_for(
-        &crate::commands::fabric::NetworkFetcher::default(),
+    let loader_version = match crate::commands::fabric::cached_loader_version(
         &cache,
         version_id,
         &config.mods.loader_version,
-    )
-    .await
-    .ok()
-    .flatten() else {
-        tracing::info!("the loader has no release for the version {version_id}");
-        return;
-    };
-
-    let profile = match crate::commands::fabric::profile(
-        &crate::commands::fabric::NetworkFetcher::default(),
-        &cache,
-        version_id,
-        &loader_version,
-    )
-    .await
-    {
-        Ok(profile) => profile,
+    ) {
+        Ok(Some(Some(version))) => version,
+        Ok(Some(None)) => {
+            tracing::info!("the loader has no release for the version {version_id}");
+            return None;
+        }
+        Ok(None) => {
+            tracing::info!("the loader list for {version_id} is not cached; starting without it");
+            return Some(config.mods.loader_version);
+        }
         Err(error) => {
-            tracing::warn!("cannot fetch the profile of the loader: {error}");
-            return;
+            tracing::warn!("cannot read the cached loader list for {version_id}: {error}");
+            return Some(config.mods.loader_version);
         }
     };
 
-    // The libraries of the loader go into the same store the libraries
-    // of the game go into.
-    if let Err(error) =
-        crate::commands::fabric::download_libraries(&paths, state.platform(), &profile).await
+    let profile = match crate::commands::fabric::cached_profile(&cache, version_id, &loader_version)
     {
-        tracing::warn!("cannot download the libraries of the loader: {error}");
-        return;
+        Ok(Some(profile)) => profile,
+        Ok(None) => {
+            tracing::info!(
+                "the loader profile for {version_id} is not cached; starting without it"
+            );
+            return Some(config.mods.loader_version);
+        }
+        Err(error) => {
+            tracing::warn!("cannot read the cached loader profile for {version_id}: {error}");
+            return Some(config.mods.loader_version);
+        }
+    };
+
+    if !crate::commands::fabric::libraries_are_cached(&paths, state.platform(), &profile) {
+        tracing::info!("a library of the loader is missing; starting {version_id} without it");
+        return Some(config.mods.loader_version);
     }
 
     // The settings of the mod are read by the mod itself, at the start
@@ -743,10 +1106,16 @@ async fn prepare_loader(state: &SharedState, request: &mut LaunchRequest, versio
     }
 
     // The jar of the mod goes where the loader looks for the mods.
+    // A custom path comes from the settings (IPC), so it is validated:
+    // an arbitrary file here would be loaded as code into the game JVM.
     let source = if config.mods.mod_jar.is_empty() {
         state.paths().mod_jar()
     } else {
-        PathBuf::from(&config.mods.mod_jar)
+        let Some(path) = validated_mod_jar(&config.mods.mod_jar) else {
+            tracing::warn!("the custom mod jar is not a readable .jar file and is ignored");
+            return None;
+        };
+        path
     };
 
     // The loader refuses a mod whose requirement the version of the game
@@ -776,6 +1145,29 @@ async fn prepare_loader(state: &SharedState, request: &mut LaunchRequest, versio
         "the game is started with the loader {loader_version} and {} mods",
         request.mod_jars.len()
     );
+    None
+}
+
+/// A custom mod jar from the settings, validated before it is trusted.
+///
+/// `None` when the path is not a readable `.jar` file of a sane size.
+fn validated_mod_jar(path: &str) -> Option<PathBuf> {
+    if path.is_empty() || path.len() > 1024 {
+        return None;
+    }
+    let candidate = PathBuf::from(path);
+    if candidate
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_none_or(|ext| !ext.eq_ignore_ascii_case("jar"))
+    {
+        return None;
+    }
+    let metadata = std::fs::metadata(&candidate).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 256 * 1024 * 1024 {
+        return None;
+    }
+    Some(candidate)
 }
 
 /// The jar of the mod that goes into the game, when the loader will take it.
@@ -863,13 +1255,22 @@ fn build_session(
     account: &Account,
     meta: &ml_core::VersionMeta,
     options: &LaunchOptions,
-) -> Session {
+) -> IpcResult<Session> {
     let game_directory = match &options.instance_id {
         Some(id) => paths.instance_dir(id),
         None => paths.instance_dir("default"),
     };
 
-    Session {
+    // The address is validated where it enters the launcher, so that a
+    // typo is an error of the screen and not an argument of the game.
+    let quick_play_multiplayer = options
+        .quick_play_multiplayer
+        .as_deref()
+        .map(ml_minecraft::server_list_ping::ServerAddress::parse)
+        .transpose()?
+        .map(|address| address.canonical());
+
+    Ok(Session {
         player_name: account.username.clone(),
         uuid: account.uuid.clone(),
         uuid_prefix: account.uuid_prefix.clone(),
@@ -894,8 +1295,9 @@ fn build_session(
         launcher_version: ml_core::VERSION.to_string(),
         resolution_width: options.width,
         resolution_height: options.height,
+        quick_play_multiplayer,
         ..Session::default()
-    }
+    })
 }
 
 /// The directory the libraries live in.
@@ -911,32 +1313,50 @@ fn library_directory(paths: &AppPaths) -> PathBuf {
 fn features_for(request: &LaunchRequest) -> FeatureSet {
     let sized =
         request.session.resolution_width.is_some() && request.session.resolution_height.is_some();
+    let mut features = Vec::new();
     if sized {
-        FeatureSet::of(["has_custom_resolution"])
-    } else {
-        FeatureSet::none()
+        features.push("has_custom_resolution");
     }
+    if request.session.quick_play_multiplayer.is_some() {
+        features.push("has_quick_plays_support");
+        features.push("is_quick_play_multiplayer");
+    }
+    if request.session.quick_play_singleplayer.is_some() {
+        features.push("has_quick_plays_support");
+        features.push("is_quick_play_singleplayer");
+    }
+    FeatureSet::of(features)
 }
 
 /// The extra JVM arguments the settings of the launcher ask for.
 #[cfg(test)]
 fn extra_jvm_args(state: &SharedState) -> Vec<String> {
-    state
-        .storage()
-        .load_settings()
-        .map_or_else(|_| Vec::new(), |config| extra_jvm_args_from(&config))
+    state.storage().load_settings().map_or_else(
+        |_| Vec::new(),
+        |config| {
+            extra_jvm_args_from(
+                &config,
+                "26.3",
+                Some("AMD Ryzen 5 PRO 4650G with Radeon Graphics"),
+                Some("java-runtime-epsilon"),
+                25,
+            )
+        },
+    )
 }
 
 /// The extra JVM arguments of one settings value.
-fn extra_jvm_args_from(config: &LauncherConfig) -> Vec<String> {
+fn extra_jvm_args_from(
+    config: &LauncherConfig,
+    game_version: &str,
+    cpu_model: Option<&str>,
+    java_component: Option<&str>,
+    java_major: u32,
+) -> Vec<String> {
     let mut args = Vec::new();
 
     if !config.jvm.max_heap.is_empty() {
         args.push(format!("-Xmx{}", config.jvm.max_heap));
-    } else if config.optimization.profile == ml_core::GamePerformanceProfile::MaxFps {
-        // The target machine has 24 GiB RAM. Four GiB gives Forge 1.20.1
-        // headroom without reserving an excessive heap for this client pack.
-        args.push("-Xmx4G".to_string());
     }
     if !config.jvm.min_heap.is_empty() {
         args.push(format!("-Xms{}", config.jvm.min_heap));
@@ -963,8 +1383,25 @@ fn extra_jvm_args_from(config: &LauncherConfig) -> Vec<String> {
     // of the version can be switched off without deleting it, and a
     // player who writes the flag out by hand still gets what they
     // asked for.
-    args.extend(ml_core::jvmflags::adjustment(config.jvm.flags_profile));
-    args.extend(config.jvm.extra_args.iter().cloned());
+    args.extend(ml_core::jvmflags::adjustment_for_hardware(
+        config.jvm.flags_profile,
+        game_version,
+        std::env::consts::OS,
+        cpu_model,
+        java_component,
+        java_major,
+    ));
+    // The free-text field reaches the JVM command line. A compromised
+    // frontend could write `-javaagent:Evil.jar` or `-XX:OnError=...`
+    // here and get code execution inside the game JVM, so only safe
+    // flags are honoured — the rest is dropped and logged, never started.
+    for argument in &config.jvm.extra_args {
+        if ml_core::is_safe_extra_jvm_arg(argument) {
+            args.push(argument.clone());
+        } else {
+            tracing::warn!("an unsafe JVM argument was not passed to the game: {argument}");
+        }
+    }
 
     // The log says what was asked of the virtual machine, so that a
     // measurement of the flags can be checked against what the launcher
@@ -979,9 +1416,165 @@ fn extra_jvm_args_from(config: &LauncherConfig) -> Vec<String> {
     args
 }
 
+/// Apply bounded per-instance heap and safe JVM flag overrides.
+fn apply_instance_jvm_settings(
+    args: &mut Vec<String>,
+    settings: &InstanceJvmSettings,
+) -> IpcResult<()> {
+    for (prefix, value) in [("-Xmx", &settings.max_heap), ("-Xms", &settings.min_heap)] {
+        if value.is_empty() {
+            continue;
+        }
+        if !valid_heap_size(value) {
+            return Err(IpcError::invalid(
+                "instance heap size must be a positive number with an optional K, M, or G suffix",
+            ));
+        }
+        let argument = format!("{prefix}{value}");
+        if !ml_core::is_safe_extra_jvm_arg(&argument) {
+            return Err(IpcError::invalid("instance heap setting is invalid"));
+        }
+        args.retain(|existing| !existing.starts_with(prefix));
+        args.push(argument);
+    }
+    if settings.extra_args.len() > 64 {
+        return Err(IpcError::invalid("instance has too many JVM arguments"));
+    }
+    for argument in &settings.extra_args {
+        if !ml_core::is_safe_extra_jvm_arg(argument) {
+            return Err(IpcError::invalid(
+                "instance contains an unsafe JVM argument",
+            ));
+        }
+        args.push(argument.clone());
+    }
+    Ok(())
+}
+
+fn apply_heap_recommendation(
+    args: &mut Vec<String>,
+    global_heap: &str,
+    instance_heap: &str,
+    recommendation: Option<&ml_bench::minboost::HeapRecommendation>,
+) -> bool {
+    if !global_heap.is_empty()
+        || !instance_heap.is_empty()
+        || args.iter().any(|argument| argument.starts_with("-Xmx"))
+    {
+        return false;
+    }
+    let Some(recommendation) = recommendation else {
+        return false;
+    };
+    args.push(format!("-Xmx{}M", recommendation.heap_limit_mib));
+    true
+}
+
+fn valid_heap_size(value: &str) -> bool {
+    let digits = value
+        .strip_suffix(['K', 'M', 'G', 'k', 'm', 'g'])
+        .unwrap_or(value);
+    !digits.is_empty()
+        && digits.len() <= 6
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && digits.parse::<u32>().is_ok_and(|number| number > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn benchmark_profile_override_is_limited_to_benchmark_launches() {
+        assert_eq!(
+            resolve_benchmark_flags_profile(
+                ml_core::FlagsProfile::Default,
+                Some(ml_core::FlagsProfile::Measured),
+                false,
+                true,
+            )
+            .unwrap_err()
+            .message,
+            "a JVM profile override is only valid for a benchmark launch"
+        );
+    }
+
+    #[test]
+    fn measured_benchmark_profile_requires_the_supported_hardware_and_runtime() {
+        assert_eq!(
+            resolve_benchmark_flags_profile(
+                ml_core::FlagsProfile::Default,
+                Some(ml_core::FlagsProfile::Measured),
+                true,
+                false,
+            )
+            .unwrap_err()
+            .message,
+            "the measured JVM profile is unavailable for this Minecraft, Java runtime, or PC"
+        );
+    }
+
+    #[test]
+    fn a_benchmark_override_does_not_change_the_global_profile_choice() {
+        assert_eq!(
+            resolve_benchmark_flags_profile(
+                ml_core::FlagsProfile::Auto,
+                Some(ml_core::FlagsProfile::Default),
+                true,
+                true,
+            )
+            .unwrap(),
+            ml_core::FlagsProfile::Default
+        );
+    }
+
+    fn heap_recommendation(limit_mib: u32) -> ml_bench::minboost::HeapRecommendation {
+        ml_bench::minboost::HeapRecommendation {
+            heap_limit_mib: limit_mib,
+            median_average_fps: 60.0,
+            median_one_percent_low_fps: 45.0,
+            runs_for_candidate: 3,
+            candidates_compared: 2,
+        }
+    }
+
+    #[test]
+    fn automatic_heap_uses_a_measured_recommendation_only_without_user_overrides() {
+        let recommendation = heap_recommendation(4096);
+        let mut args = vec!["-Dexample=true".into()];
+        assert!(apply_heap_recommendation(
+            &mut args,
+            "",
+            "",
+            Some(&recommendation),
+        ));
+        assert_eq!(args, vec!["-Dexample=true", "-Xmx4096M"]);
+
+        let before = args.clone();
+        assert!(!apply_heap_recommendation(
+            &mut args,
+            "6G",
+            "",
+            Some(&recommendation),
+        ));
+        assert!(!apply_heap_recommendation(
+            &mut args,
+            "",
+            "3G",
+            Some(&recommendation),
+        ));
+        assert!(!apply_heap_recommendation(&mut args, "", "", None));
+        assert_eq!(args, before);
+
+        let mut explicit_argument = vec!["-Xmx2G".into()];
+        assert!(!apply_heap_recommendation(
+            &mut explicit_argument,
+            "",
+            "",
+            Some(&recommendation),
+        ));
+        assert_eq!(explicit_argument, vec!["-Xmx2G"]);
+    }
     use std::io::Write;
 
     use ml_core::{OsArch, OsName, Platform};
@@ -994,6 +1587,33 @@ mod tests {
         assert!(!minecraft_token_needs_sign_in(Some(221), 100));
         assert!(minecraft_token_needs_sign_in(None, 100));
         assert!(minecraft_token_needs_sign_in(None, i64::MAX));
+    }
+
+    #[test]
+    fn instance_heap_overrides_replace_global_limits_and_reject_unsafe_values() {
+        let mut args = vec!["-Xmx2G".to_string(), "-Xms1G".to_string()];
+        apply_instance_jvm_settings(
+            &mut args,
+            &InstanceJvmSettings {
+                max_heap: "6G".into(),
+                min_heap: String::new(),
+                extra_args: vec!["-XX:+UseG1GC".into()],
+            },
+        )
+        .unwrap();
+        assert!(!args.contains(&"-Xmx2G".to_string()));
+        assert!(args.contains(&"-Xmx6G".to_string()));
+        assert!(args.contains(&"-Xms1G".to_string()));
+
+        let result = apply_instance_jvm_settings(
+            &mut args,
+            &InstanceJvmSettings {
+                max_heap: String::new(),
+                min_heap: String::new(),
+                extra_args: vec!["-XX:OnError=calc.exe".into()],
+            },
+        );
+        assert!(result.is_err());
     }
 
     fn library(name: &str) -> ResolvedLibrary {
@@ -1051,12 +1671,29 @@ mod tests {
 
         let mut config = state.storage().load_settings().unwrap();
         config.optimization.profile = ml_core::GamePerformanceProfile::Original;
+        config.jvm.flags_profile = ml_core::FlagsProfile::Default;
         state.storage().save_settings(&config).unwrap();
 
         let args = extra_jvm_args(&state);
         assert!(args.is_empty(), "{args:?}");
         assert!(!args.iter().any(|arg| arg.starts_with("-Xmx")), "{args:?}");
         assert!(!args.iter().any(|arg| arg.starts_with("-Xms")), "{args:?}");
+    }
+
+    #[test]
+    fn max_fps_does_not_assume_a_fixed_heap_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
+        let platform = Platform::new(OsName::Windows, OsArch::X86_64);
+        let state = std::sync::Arc::new(crate::state::AppState::new(paths, platform).unwrap());
+
+        let mut config = state.storage().load_settings().unwrap();
+        config.optimization.profile = ml_core::GamePerformanceProfile::MaxFps;
+        config.jvm.max_heap.clear();
+        state.storage().save_settings(&config).unwrap();
+
+        let args = extra_jvm_args(&state);
+        assert!(!args.iter().any(|argument| argument.starts_with("-Xmx")));
     }
 
     #[test]
@@ -1068,6 +1705,7 @@ mod tests {
 
         let mut config = state.storage().load_settings().unwrap();
         config.optimization.profile = ml_core::GamePerformanceProfile::Original;
+        config.jvm.flags_profile = ml_core::FlagsProfile::Default;
         config.jvm.garbage_collector = String::new();
         state.storage().save_settings(&config).unwrap();
 
@@ -1102,6 +1740,18 @@ mod tests {
 
         let args = extra_jvm_args(&state);
         assert_eq!(args, vec!["-XX:-AlwaysPreTouch".to_string()], "{args:?}");
+
+        let args = extra_jvm_args_from(
+            &config,
+            "26.3",
+            Some("AMD Ryzen 7 5800X"),
+            Some("java-runtime-epsilon"),
+            25,
+        );
+        assert!(
+            args.is_empty(),
+            "unmeasured hardware must keep manifest flags"
+        );
     }
 
     #[test]
@@ -1154,6 +1804,35 @@ mod tests {
             .filter(|arg| ml_core::config::is_collector_flag(arg))
             .collect();
         assert_eq!(collectors, vec!["-XX:+UseZGC"], "{args:?}");
+    }
+
+    #[test]
+    fn hostile_extra_arguments_never_reach_the_command_line() {
+        // Even if hostile flags were persisted (hand-edited settings
+        // file), the launch must drop them instead of starting them.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
+        let platform = Platform::new(OsName::Windows, OsArch::X86_64);
+        let state = std::sync::Arc::new(crate::state::AppState::new(paths, platform).unwrap());
+
+        let mut config = state.storage().load_settings().unwrap();
+        config.jvm.extra_args = vec![
+            "-javaagent:/tmp/evil.jar".to_string(),
+            "-XX:OnOutOfMemoryError=calc.exe".to_string(),
+            "-Xmx4G".to_string(),
+        ];
+        state.storage().save_settings(&config).unwrap();
+
+        let args = extra_jvm_args(&state);
+        assert!(
+            !args.iter().any(|arg| arg.contains("javaagent")),
+            "{args:?}"
+        );
+        assert!(
+            !args.iter().any(|arg| arg.contains("OnOutOfMemoryError")),
+            "{args:?}"
+        );
+        assert!(args.contains(&"-Xmx4G".to_string()), "{args:?}");
     }
 
     #[test]
@@ -1321,6 +2000,7 @@ mod tests {
         let mut report = ml_launch::agent::AgentReport {
             agent_started_at_nanos: 1,
             uptime_nanos: 1_000_000_000,
+            first_frame_after_jvm_ms: Some(123.5),
             frames: 120,
             average_fps: 120.0,
             average_frametime_ms: 8.3,
@@ -1330,6 +2010,7 @@ mod tests {
             one_percent_low_ms: 10.0,
             heap_used_mib: 1024.0,
             frames_counted: true,
+            benchmark_window: None,
             notes: Vec::new(),
             failures: Vec::new(),
         };
@@ -1355,6 +2036,11 @@ mod tests {
                 .as_deref()
                 .is_some_and(|metadata| metadata.contains("game_performance_profile"))
         );
+        let samples = ml_bench::samples::of_scenario(&state.paths(), scenario);
+        assert_eq!(
+            samples.samples["first_frame_after_jvm_ms"],
+            vec![123.5, 123.5]
+        );
     }
 
     #[test]
@@ -1378,6 +2064,18 @@ mod tests {
 
         // A mod that is not on the disk is not installed either.
         assert!(mod_jar_to_install(&dir.path().join("missing.jar"), "1.21.4").is_none());
+    }
+
+    #[test]
+    fn older_running_game_events_deserialize_without_instance_metadata() {
+        let game: RunningGame = serde_json::from_str(
+            r#"{"pid":7,"version_id":"1.21.1","command":"java","started_at":42}"#,
+        )
+        .unwrap();
+
+        assert_eq!(game.instance_id, None);
+        assert_eq!(game.instance_name, None);
+        assert_eq!(game.version_id, "1.21.1");
     }
 
     /// A jar with the manifest of a mod in it.

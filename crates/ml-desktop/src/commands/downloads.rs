@@ -116,10 +116,15 @@ async fn retry_entry(state: &AppState, url: &str) -> IpcResult<DownloadEntry> {
     // shortcut: a finished entry is not moved back to work — the
     // repository refuses that on purpose, and the screen does not offer
     // a retry for a file that is already there.
-    let _ = state
+    if let Err(error) = state
         .storage()
         .downloads()
-        .set_state(url, DownloadState::Downloading, None);
+        .set_state(url, DownloadState::Downloading, None)
+    {
+        // The fetch continues all the same; the queue only shows a stale
+        // state until the next update of the entry.
+        tracing::warn!("cannot mark {url} as downloading: {error}");
+    }
 
     let service = state.service_clone();
     let result = service

@@ -4,6 +4,7 @@
 //! installed, can ask the launcher to refresh the list from Mojang and
 //! can ask it to install one of them.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -73,7 +74,7 @@ pub fn list_versions(state: State<'_, SharedState>) -> IpcResult<VersionList> {
         )
     })?;
 
-    let installed: Vec<String> = storage
+    let installed: HashSet<String> = storage
         .versions()
         .list_installed()
         .map_err(|error| {
@@ -89,6 +90,7 @@ pub fn list_versions(state: State<'_, SharedState>) -> IpcResult<VersionList> {
 
     let versions = metas
         .into_iter()
+        .filter(is_supported_version)
         .map(|meta| VersionView {
             installed: installed.contains(&meta.id),
             id: meta.id,
@@ -107,6 +109,66 @@ pub fn list_versions(state: State<'_, SharedState>) -> IpcResult<VersionList> {
         versions,
         installed_count,
     })
+}
+
+/// The version data needed by the home screen, without loading the full catalog.
+pub(crate) fn home_versions(storage: &ml_storage::Storage) -> IpcResult<VersionList> {
+    let versions = storage
+        .versions()
+        .list_installed()
+        .map_err(|error| {
+            IpcError::with_detail(
+                ErrorCode::Storage,
+                "cannot read the versions",
+                error.to_string(),
+            )
+        })?
+        .into_iter()
+        .filter(is_supported_version)
+        .map(|meta| VersionView {
+            id: meta.id,
+            kind: meta.kind,
+            release_time: meta.release_time,
+            installed: true,
+            java_major: meta.java_major,
+            asset_index_id: meta.asset_index_id,
+        })
+        .collect::<Vec<_>>();
+    let installed_count = versions.len();
+
+    Ok(VersionList {
+        latest_release: storage.meta_get("latest_release")?.unwrap_or_default(),
+        latest_snapshot: storage.meta_get("latest_snapshot")?.unwrap_or_default(),
+        versions,
+        installed_count,
+    })
+}
+
+/// The version data needed by the home screen, without loading the full catalog.
+#[tauri::command]
+pub fn list_home_versions(state: State<'_, SharedState>) -> IpcResult<VersionList> {
+    home_versions(state.storage())
+}
+
+/// Whether a stored version belongs to the supported set: stable
+/// releases from 1.7.5 through 26.3, plus loader profiles built on
+/// them (their ids do not start with the game version in the Fabric
+/// and Quilt cases). This is the one place the range is enforced for
+/// the lists the UI shows; snapshots and the alpha/beta eras are not
+/// offered, though older installed rows stay untouched in storage.
+fn is_supported_version(meta: &ml_core::VersionMeta) -> bool {
+    if meta.kind != ml_core::VersionKind::Release {
+        return false;
+    }
+    let id = meta.id.as_str();
+    if id.starts_with("fabric-loader-")
+        || id.starts_with("quilt-loader-")
+        || id.contains("-forge-")
+        || id.contains("-neoforge-")
+    {
+        return true;
+    }
+    ml_core::in_supported_range(id)
 }
 
 /// The manifest as the launcher last saw it.
@@ -313,6 +375,48 @@ pub struct InstallResult {
     pub elapsed_ms: u64,
 }
 
+/// The duration of each phase of an installation, in milliseconds.
+///
+/// The total of M4 is not enough to say *why* an installation was slow,
+/// so the phases are recorded next to it in the meta of the sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_field_names)] // The `_ms` suffix is the unit in every field name.
+struct InstallPhaseTimings {
+    install_version_metadata_ms: u64,
+    install_asset_index_ms: u64,
+    plan_install_ms: u64,
+    download_install_files_ms: u64,
+    materialize_legacy_assets_ms: u64,
+    persist_install_metadata_ms: u64,
+}
+
+impl InstallPhaseTimings {
+    /// Add the phase durations to the meta of the M4 sample.
+    fn add_to_meta(&self, meta: &mut ml_bench::Meta) {
+        meta.set(
+            "phase_install_version_metadata_ms",
+            self.install_version_metadata_ms.to_string(),
+        );
+        meta.set(
+            "phase_install_asset_index_ms",
+            self.install_asset_index_ms.to_string(),
+        );
+        meta.set("phase_plan_install_ms", self.plan_install_ms.to_string());
+        meta.set(
+            "phase_download_install_files_ms",
+            self.download_install_files_ms.to_string(),
+        );
+        meta.set(
+            "phase_materialize_legacy_assets_ms",
+            self.materialize_legacy_assets_ms.to_string(),
+        );
+        meta.set(
+            "phase_persist_install_metadata_ms",
+            self.persist_install_metadata_ms.to_string(),
+        );
+    }
+}
+
 /// What the launcher tells the frontend while it installs a version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -428,6 +532,7 @@ pub type InstallReporter = Arc<dyn Fn(InstallEvent) + Send + Sync>;
 /// # Errors
 /// Fails when the version is unknown, when the network is unreachable,
 /// or when the files cannot be written.
+#[allow(clippy::too_many_lines)] // One installation is one transaction.
 pub async fn install_version_files(
     service: &mut MinecraftService,
     storage: &ml_storage::Storage,
@@ -441,7 +546,8 @@ pub async fn install_version_files(
     // --- the version document -----------------------------------------
     let phase_started = Instant::now();
     let (version, version_bytes) = fetch_version(service, paths, &version_id, options).await?;
-    tracing::debug!(target: "minlaucher::performance", phase = "install_version_metadata", version = %version_id, elapsed_ms = phase_started.elapsed().as_millis());
+    let install_version_metadata_ms = phase_started.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "install_version_metadata", version = %version_id, elapsed_ms = install_version_metadata_ms);
 
     // The document is written before anything else: it is what the
     // launcher reads when the game is started, and a launcher that has
@@ -454,7 +560,8 @@ pub async fn install_version_files(
     // --- the asset index ----------------------------------------------
     let phase_started = Instant::now();
     let asset_index = fetch_asset_index(service, &version).await?;
-    tracing::debug!(target: "minlaucher::performance", phase = "install_asset_index", version = %version_id, elapsed_ms = phase_started.elapsed().as_millis(), objects = asset_index.objects.len());
+    let install_asset_index_ms = phase_started.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "install_asset_index", version = %version_id, elapsed_ms = install_asset_index_ms, objects = asset_index.objects.len());
     let index_bytes = serde_json::to_vec_pretty(&asset_index).map_err(|error| {
         IpcError::with_detail(
             ErrorCode::Storage,
@@ -489,7 +596,8 @@ pub async fn install_version_files(
             error.to_string(),
         )
     })?;
-    tracing::debug!(target: "minlaucher::performance", phase = "plan_install", version = %version_id, elapsed_ms = phase_started.elapsed().as_millis(), missing_files = plan.len(), missing_bytes = plan.total_size);
+    let plan_install_ms = phase_started.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "plan_install", version = %version_id, elapsed_ms = plan_install_ms, missing_files = plan.len(), missing_bytes = plan.total_size);
 
     report(InstallEvent::Started {
         version_id: version_id.clone(),
@@ -520,7 +628,8 @@ pub async fn install_version_files(
                 error.to_string(),
             )
         })?;
-    tracing::debug!(target: "minlaucher::performance", phase = "download_install_files", version = %version_id, elapsed_ms = download_started_at.elapsed().as_millis(), files = result.completed.len(), bytes = result.bytes);
+    let download_install_files_ms = download_started_at.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "download_install_files", version = %version_id, elapsed_ms = download_install_files_ms, files = result.completed.len(), bytes = result.bytes);
 
     if !result.is_success() {
         let failed = result
@@ -551,12 +660,14 @@ pub async fn install_version_files(
         Ok(files) => tracing::info!("the assets of {version_id} are a tree of {files} files"),
         Err(error) => tracing::warn!("cannot lay out the assets of {version_id}: {error}"),
     }
-    tracing::debug!(target: "minlaucher::performance", phase = "materialize_legacy_assets", version = %version_id, elapsed_ms = phase_started.elapsed().as_millis());
+    let materialize_legacy_assets_ms = phase_started.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "materialize_legacy_assets", version = %version_id, elapsed_ms = materialize_legacy_assets_ms);
 
     // --- what is stored -------------------------------------------------
     let phase_started = Instant::now();
     store_the_install(storage, &version, &version_id, &plan, &asset_index)?;
-    tracing::debug!(target: "minlaucher::performance", phase = "persist_install_metadata", version = %version_id, elapsed_ms = phase_started.elapsed().as_millis());
+    let persist_install_metadata_ms = phase_started.elapsed().as_millis() as u64;
+    tracing::debug!(target: "minlaucher::performance", phase = "persist_install_metadata", version = %version_id, elapsed_ms = persist_install_metadata_ms);
 
     let installed = InstallResult {
         version_id,
@@ -568,7 +679,15 @@ pub async fn install_version_files(
     // The length of the installation is the metric M4. The launcher is
     // the only one who knows it exactly: from the outside there is no
     // way to tell that the last file has landed.
-    store_install_measurement(storage, paths, &installed);
+    let phases = InstallPhaseTimings {
+        install_version_metadata_ms,
+        install_asset_index_ms,
+        plan_install_ms,
+        download_install_files_ms,
+        materialize_legacy_assets_ms,
+        persist_install_metadata_ms,
+    };
+    store_install_measurement(storage, paths, &installed, &phases);
 
     Ok(installed)
 }
@@ -582,11 +701,9 @@ fn store_install_measurement(
     storage: &ml_storage::Storage,
     paths: &AppPaths,
     result: &InstallResult,
+    phases: &InstallPhaseTimings,
 ) {
-    let mut meta = ml_bench::Meta::of_this_machine();
-    meta.game_version = Some(result.version_id.clone());
-    meta.set("files", result.files.to_string());
-    meta.set("bytes", result.bytes.to_string());
+    let meta = install_meta(result, phases);
 
     let series = ml_bench::Series::from_samples(vec![result.elapsed_ms as f64]);
 
@@ -619,6 +736,19 @@ fn store_install_measurement(
     } else {
         tracing::warn!("the length of the installation could not be stored");
     }
+}
+
+/// The meta of an M4 sample: the machine, the files, and the phases.
+///
+/// The values live in the free-form part of the meta, so the shape of
+/// the metric and its sample series stay exactly as they were.
+fn install_meta(result: &InstallResult, phases: &InstallPhaseTimings) -> ml_bench::Meta {
+    let mut meta = ml_bench::Meta::of_this_machine();
+    meta.game_version = Some(result.version_id.clone());
+    meta.set("files", result.files.to_string());
+    meta.set("bytes", result.bytes.to_string());
+    phases.add_to_meta(&mut meta);
+    meta
 }
 
 /// Fetch the version document of a version.
@@ -1037,6 +1167,46 @@ mod tests {
     }
 
     #[test]
+    fn only_supported_releases_and_loader_profiles_are_listed() {
+        use ml_core::VersionKind;
+        let meta = |id: &str, kind: ml_core::VersionKind| ml_core::VersionMeta {
+            id: id.to_string(),
+            kind,
+            release_time: None,
+            java_component: None,
+            java_major: None,
+            main_class: None,
+            asset_index_id: None,
+            asset_index_sha1: None,
+            asset_index_size: None,
+            client_sha1: None,
+            client_size: None,
+            json_sha1: None,
+        };
+        assert!(is_supported_version(&meta("1.7.5", VersionKind::Release)));
+        assert!(is_supported_version(&meta("26.3", VersionKind::Release)));
+        assert!(is_supported_version(&meta(
+            "1.20.1-forge-47.4.10",
+            VersionKind::Release
+        )));
+        assert!(is_supported_version(&meta(
+            "fabric-loader-0.19.5-1.21.4",
+            VersionKind::Release
+        )));
+        assert!(is_supported_version(&meta(
+            "quilt-loader-0.24.0-1.21.1",
+            VersionKind::Release
+        )));
+        assert!(!is_supported_version(&meta("1.7.4", VersionKind::Release)));
+        assert!(!is_supported_version(&meta(
+            "26.4-snapshot-5",
+            VersionKind::Snapshot
+        )));
+        assert!(!is_supported_version(&meta("1.5.2", VersionKind::Release)));
+        assert!(!is_supported_version(&meta("b1.7.3", VersionKind::OldBeta)));
+    }
+
+    #[test]
     fn the_installed_version_shows_up_in_the_list() {
         let (_dir, state) = state();
         let version = ml_minecraft::VersionJson::parse(VERSION.as_bytes()).unwrap();
@@ -1048,6 +1218,44 @@ mod tests {
         let installed = state.storage().versions().list_installed().unwrap();
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].id, "26.3");
+    }
+
+    #[test]
+    fn the_install_measurement_carries_the_phase_timings() {
+        let result = InstallResult {
+            version_id: "26.3".to_string(),
+            files: 12,
+            bytes: 4096,
+            elapsed_ms: 1500,
+        };
+        let phases = InstallPhaseTimings {
+            install_version_metadata_ms: 11,
+            install_asset_index_ms: 22,
+            plan_install_ms: 33,
+            download_install_files_ms: 44,
+            materialize_legacy_assets_ms: 55,
+            persist_install_metadata_ms: 66,
+        };
+
+        let meta = install_meta(&result, &phases);
+
+        assert_eq!(meta.game_version.as_deref(), Some("26.3"));
+        for (key, expected) in [
+            ("files", "12"),
+            ("bytes", "4096"),
+            ("phase_install_version_metadata_ms", "11"),
+            ("phase_install_asset_index_ms", "22"),
+            ("phase_plan_install_ms", "33"),
+            ("phase_download_install_files_ms", "44"),
+            ("phase_materialize_legacy_assets_ms", "55"),
+            ("phase_persist_install_metadata_ms", "66"),
+        ] {
+            assert_eq!(
+                meta.extra.get(key).map(String::as_str),
+                Some(expected),
+                "{key}"
+            );
+        }
     }
 
     #[test]

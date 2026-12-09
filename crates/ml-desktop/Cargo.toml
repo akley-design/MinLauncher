@@ -50,6 +50,7 @@ reqwest.workspace = true
 url.workspace = true
 sha2.workspace = true
 hex.workspace = true
+base64.workspace = true
 uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -60,13 +61,22 @@ parking_lot.workspace = true
 chrono.workspace = true
 walkdir.workspace = true
 fs2.workspace = true
+# A jar is a zip file; installing a user-supplied OptiFine jar validates it
+# as one before copying it into an instance.
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true
-# The jar of a mod is a zip file, and the test that says "a mod the loader
-# would refuse is not installed" has to build one.
-zip.workspace = true
-# The `test` feature brings the mock runtime of Tauri: it lets the tests
+# The test feature brings the mock runtime of Tauri: it lets the tests
 # build an application without a window and without a display, so that a
 # command that needs the handle of the application can be called for real.
 tauri = { workspace = true, features = ["test"] }

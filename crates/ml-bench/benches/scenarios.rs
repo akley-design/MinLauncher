@@ -129,12 +129,25 @@ fn building_the_classpath(criterion: &mut Criterion) {
     });
 }
 
+/// Reading the `release` file of a Java runtime instead of starting
+/// `java -version`. This is a guard rail: the path is already fast, and a
+/// future regression would otherwise only show up in the full launch.
+fn reading_the_release_file(criterion: &mut Criterion) {
+    let home = tempfile::tempdir().expect("a temporary Java home");
+    std::fs::write(home.path().join("release"), "JAVA_VERSION=\"25.0.1\"\n").unwrap();
+
+    criterion.bench_function("read_java_release_file", |bencher| {
+        bencher.iter(|| std::hint::black_box(ml_launch::jvm::read_release_file(home.path())));
+    });
+}
+
 criterion_group!(
     scenarios,
     parsing,
     resolving_libraries,
     resolving_arguments,
     building_the_command,
-    building_the_classpath
+    building_the_classpath,
+    reading_the_release_file
 );
 criterion_main!(scenarios);

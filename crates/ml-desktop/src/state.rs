@@ -55,6 +55,18 @@ impl Drop for SwitchGuard {
     }
 }
 
+/// A guard that keeps a second launch from being prepared at the same time.
+#[derive(Debug)]
+pub struct LaunchGuard {
+    launching: Arc<AtomicBool>,
+}
+
+impl Drop for LaunchGuard {
+    fn drop(&mut self) {
+        self.launching.store(false, Ordering::SeqCst);
+    }
+}
+
 /// The state the commands share.
 #[derive(Debug)]
 pub struct AppState {
@@ -74,6 +86,8 @@ pub struct AppState {
     activity: Arc<AtomicUsize>,
     /// Whether the installation root is being changed right now.
     switching: Arc<AtomicBool>,
+    /// Whether a launch is being prepared right now.
+    launching: Arc<AtomicBool>,
     /// The game that is currently running, if any.
     running: Mutex<Option<crate::commands::launch::RunningGame>>,
     /// The flag that tells the watcher of the game that the player
@@ -123,6 +137,7 @@ impl AppState {
             install_dir_error: Mutex::new(None),
             activity: Arc::new(AtomicUsize::new(0)),
             switching: Arc::new(AtomicBool::new(false)),
+            launching: Arc::new(AtomicBool::new(false)),
             running: Mutex::new(None),
             current_run: Mutex::new(None),
         })
@@ -185,6 +200,7 @@ impl AppState {
             install_dir_error: Mutex::new(install_dir_error),
             activity: Arc::new(AtomicUsize::new(0)),
             switching: Arc::new(AtomicBool::new(false)),
+            launching: Arc::new(AtomicBool::new(false)),
             running: Mutex::new(None),
             current_run: Mutex::new(None),
         };
@@ -271,6 +287,33 @@ impl AppState {
         }
         Ok(ActivityGuard {
             activity: Arc::clone(&self.activity),
+        })
+    }
+
+    /// Reserve the exclusive right to prepare a launch.
+    ///
+    /// Two `launch_game` calls that run at once would both pass the "is a
+    /// game running" check, both start a game, and the watcher of each
+    /// would then clear the running state while the other game is still
+    /// up. The guard is held for the whole preparation; once the game is
+    /// running, the running state itself keeps the next launch out.
+    ///
+    /// # Errors
+    /// Fails when a game is already running or another launch is being
+    /// prepared.
+    pub fn begin_launch(&self) -> IpcResult<LaunchGuard> {
+        if self.running().is_some() {
+            return Err(IpcError::invalid("the game is already running"));
+        }
+        if self
+            .launching
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(IpcError::invalid("a launch is already being prepared"));
+        }
+        Ok(LaunchGuard {
+            launching: Arc::clone(&self.launching),
         })
     }
 
@@ -574,6 +617,10 @@ mod tests {
         state.set_running(Some(crate::commands::launch::RunningGame {
             pid: Some(1),
             version_id: "26.3".into(),
+            instance_id: None,
+            instance_name: None,
+            benchmark_run_id: None,
+            benchmark_prepare_ms: None,
             command: "java".into(),
             started_at: 0,
         }));
@@ -581,6 +628,35 @@ mod tests {
         assert!(state.begin_switch().is_err());
         state.set_running(None);
         assert!(state.begin_switch().is_ok());
+    }
+
+    #[test]
+    fn only_one_launch_is_prepared_at_a_time() {
+        let (_dir, state) = state();
+
+        let first = state.begin_launch().unwrap();
+        assert!(state.begin_launch().is_err(), "a second launch slipped in");
+        drop(first);
+        assert!(state.begin_launch().is_ok(), "the guard was not released");
+    }
+
+    #[test]
+    fn a_running_game_blocks_a_launch() {
+        let (_dir, state) = state();
+        state.set_running(Some(crate::commands::launch::RunningGame {
+            pid: Some(1),
+            version_id: "26.3".into(),
+            instance_id: None,
+            instance_name: None,
+            benchmark_run_id: None,
+            benchmark_prepare_ms: None,
+            command: "java".into(),
+            started_at: 0,
+        }));
+
+        assert!(state.begin_launch().is_err());
+        state.set_running(None);
+        assert!(state.begin_launch().is_ok());
     }
 
     #[test]

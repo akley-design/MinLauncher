@@ -27,6 +27,9 @@ pub struct AgentReport {
     /// How long the game has been running, in nanoseconds.
     #[serde(default)]
     pub uptime_nanos: i64,
+    /// How long after JVM start the first frame was presented, in milliseconds.
+    #[serde(default)]
+    pub first_frame_after_jvm_ms: Option<f64>,
     /// How many frames were measured.
     #[serde(default)]
     pub frames: u64,
@@ -52,6 +55,9 @@ pub struct AgentReport {
     /// The memory the game uses, in mebibytes.
     #[serde(default)]
     pub heap_used_mib: f64,
+    /// The player-started fixed-window measurement, when enabled for this run.
+    #[serde(default)]
+    pub benchmark_window: Option<AgentBenchmarkWindow>,
     /// Whether the frames were counted at all.
     #[serde(default)]
     pub frames_counted: bool,
@@ -61,6 +67,37 @@ pub struct AgentReport {
     /// What went wrong while the agent worked.
     #[serde(default)]
     pub failures: Vec<String>,
+}
+
+/// Progress and measurements of the player's fixed benchmark window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentBenchmarkWindow {
+    /// `waiting`, `warmup`, `measuring`, `complete`, or `cancelled`.
+    pub phase: String,
+    /// Milliseconds left in the warm-up phase.
+    #[serde(default)]
+    pub warmup_remaining_ms: f64,
+    /// Elapsed milliseconds in the measurement phase.
+    #[serde(default)]
+    pub measurement_elapsed_ms: f64,
+    /// Total measurement duration in milliseconds.
+    #[serde(default)]
+    pub duration_ms: f64,
+    /// Frames included in the measurement window.
+    #[serde(default)]
+    pub frames: u64,
+    /// Average FPS in the measurement window.
+    #[serde(default)]
+    pub average_fps: f64,
+    /// Average frame time of the slowest one per cent of frames.
+    #[serde(default)]
+    pub one_percent_low_ms: f64,
+    /// Peak Java heap during the window.
+    #[serde(default)]
+    pub peak_heap_mib: f64,
+    /// Whether the fixed measurement window reached its end.
+    #[serde(default)]
+    pub complete: bool,
 }
 
 impl AgentReport {
@@ -76,16 +113,30 @@ impl AgentReport {
 
     /// The frame time of the metric M6, in milliseconds.
     ///
-    /// The one per cent low is used and not the 99th percentile: the
-    /// metric says "the 99th percentile of the frame time", and the
-    /// agent reports the low itself, which is the same number in a
-    /// form that is easier to compare.
+    /// M6 is the 99th percentile of the frame time, so the percentile
+    /// reported by the agent is used when it is finite and positive.
+    /// Older reports may carry only the one per cent low; that value
+    /// is the fallback.
     #[must_use]
     pub fn frametime_ms(&self) -> f64 {
-        if self.one_percent_low_ms > 0.0 {
-            self.one_percent_low_ms
-        } else {
+        if self.p99_frametime_ms.is_finite() && self.p99_frametime_ms > 0.0 {
             self.p99_frametime_ms
+        } else {
+            self.one_percent_low_ms
+        }
+    }
+
+    /// The average FPS of the slowest one per cent of measured frames.
+    ///
+    /// The agent defines its 1% low as the average frame time of that
+    /// slowest group, so the comparable FPS value is its reciprocal.
+    #[must_use]
+    pub fn one_percent_low_fps(&self) -> Option<f64> {
+        let frame_time_ms = self.frametime_ms();
+        if frame_time_ms.is_finite() && frame_time_ms > 0.0 {
+            Some(1000.0 / frame_time_ms)
+        } else {
+            None
         }
     }
 }
@@ -110,6 +161,7 @@ mod tests {
     const SAMPLE: &str = r#"{
   "agent_started_at_nanos": 48826054101100,
   "uptime_nanos": 2031442800,
+  "first_frame_after_jvm_ms": 178.25,
   "frames": 119,
   "average_fps": 60.673668,
   "average_frametime_ms": 16.481614,
@@ -128,6 +180,7 @@ mod tests {
         let report: AgentReport = serde_json::from_str(SAMPLE).unwrap();
 
         assert_eq!(report.frames, 119);
+        assert_eq!(report.first_frame_after_jvm_ms, Some(178.25));
         assert!((report.average_fps - 60.673_668).abs() < 1e-6);
         assert!((report.average_frametime_ms - 16.481_614).abs() < 1e-6);
         assert!((report.heap_used_mib - 512.5).abs() < 1e-9);
@@ -152,19 +205,49 @@ mod tests {
     }
 
     #[test]
-    fn the_low_is_the_frametime_of_the_metric() {
+    fn the_percentile_is_the_frametime_of_the_metric() {
         let report: AgentReport = serde_json::from_str(SAMPLE).unwrap();
+
+        assert!((report.frametime_ms() - 17.8506).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_low_is_used_when_there_is_no_percentile() {
+        let report: AgentReport =
+            serde_json::from_str(r#"{"p99_frametime_ms": 0.0, "one_percent_low_ms": 17.5}"#)
+                .unwrap();
+
+        assert!((report.frametime_ms() - 17.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_low_is_used_when_the_percentile_is_not_finite() {
+        let mut report: AgentReport = serde_json::from_str(SAMPLE).unwrap();
+        report.p99_frametime_ms = f64::NAN;
 
         assert!((report.frametime_ms() - 17.8693).abs() < 1e-6);
     }
 
     #[test]
-    fn the_percentile_is_used_when_there_is_no_low() {
+    fn one_percent_low_fps_is_the_inverse_of_the_metric_frametime() {
+        let report: AgentReport = serde_json::from_str(SAMPLE).unwrap();
+
+        assert_eq!(report.one_percent_low_fps(), Some(1000.0 / 17.8506));
+    }
+
+    #[test]
+    fn a_report_without_positive_frame_times_has_no_one_percent_low_fps() {
         let report: AgentReport =
-            serde_json::from_str(r#"{"p99_frametime_ms": 12.5, "one_percent_low_ms": 0.0}"#)
+            serde_json::from_str(r#"{"one_percent_low_ms": 0.0, "p99_frametime_ms": 0.0}"#)
                 .unwrap();
 
-        assert!((report.frametime_ms() - 12.5).abs() < 1e-9);
+        assert_eq!(report.one_percent_low_fps(), None);
+
+        let mut report: AgentReport = serde_json::from_str(SAMPLE).unwrap();
+        report.p99_frametime_ms = f64::INFINITY;
+        report.one_percent_low_ms = 0.0;
+
+        assert_eq!(report.one_percent_low_fps(), None);
     }
 
     #[test]
@@ -199,5 +282,27 @@ mod tests {
 
         assert_eq!(report.frames, 3);
         assert!(!report.frames_counted);
+        assert_eq!(report.first_frame_after_jvm_ms, None);
+        assert_eq!(report.benchmark_window, None);
+    }
+
+    #[test]
+    fn a_fixed_window_report_is_read_independently_of_session_totals() {
+        let report: AgentReport = serde_json::from_str(
+            r#"{"frames": 9000, "average_fps": 90.0, "benchmark_window": {
+                "phase": "complete", "measurement_elapsed_ms": 30000,
+                "duration_ms": 30000, "frames": 2400, "average_fps": 80.0,
+                "one_percent_low_ms": 20.0, "peak_heap_mib": 1024.0,
+                "complete": true
+            }}"#,
+        )
+        .unwrap();
+
+        let window = report.benchmark_window.unwrap();
+        assert_eq!(window.phase, "complete");
+        assert_eq!(window.frames, 2400);
+        assert_eq!(window.average_fps, 80.0);
+        assert_eq!(window.one_percent_low_ms, 20.0);
+        assert!(window.complete);
     }
 }

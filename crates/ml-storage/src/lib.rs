@@ -25,7 +25,10 @@
 //! # }
 //! ```
 
-#![forbid(unsafe_code)]
+// `deny` rather than `forbid`: the test helper of `secrets` needs one
+// `std::env::set_var` (unsafe in edition 2024) to force encryption on
+// machines without a credential vault, and it opts out at that site.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod db;
@@ -43,11 +46,12 @@ pub use json_store::JsonStore;
 pub use migrations::{MIGRATION_TABLE, MIGRATIONS, Migration, latest_version};
 pub use repo::accounts::AccountRepo;
 pub use repo::assets::{AssetIndex, AssetRepo};
-pub use repo::benchmarks::{BenchmarkRecord, BenchmarkRepo};
+pub use repo::benchmarks::{BenchmarkCampaign, BenchmarkRecord, BenchmarkRepo, BenchmarkRun};
 pub use repo::downloads::{DownloadEntry, DownloadRepo, DownloadState, DownloadUpdate};
 pub use repo::instances::{Instance, InstanceMod, InstanceRepo};
 pub use repo::jres::{JreEntry, JreRepo, JreStatus};
 pub use repo::libraries::{LibraryEntry, LibraryRepo};
+pub use repo::servers::{ServerEntry, ServerRepo};
 pub use repo::versions::VersionRepo;
 pub use secrets::{SecretsFile, SecretsStore};
 
@@ -66,6 +70,7 @@ pub struct Storage {
     downloads: DownloadRepo,
     jres: JreRepo,
     instances: InstanceRepo,
+    servers: ServerRepo,
     benchmarks: BenchmarkRepo,
     settings: JsonStore<LauncherConfig>,
     secrets: SecretsStore,
@@ -106,6 +111,7 @@ impl Storage {
             downloads: DownloadRepo::new(pool.clone()),
             jres: JreRepo::new(pool.clone()),
             instances: InstanceRepo::new(pool.clone()),
+            servers: ServerRepo::new(pool.clone()),
             benchmarks: BenchmarkRepo::new(pool),
             settings,
             secrets: SecretsStore::new(&paths.secrets_path),
@@ -136,6 +142,7 @@ impl Storage {
             downloads: DownloadRepo::new(pool.clone()),
             jres: JreRepo::new(pool.clone()),
             instances: InstanceRepo::new(pool.clone()),
+            servers: ServerRepo::new(pool.clone()),
             benchmarks: BenchmarkRepo::new(pool),
             settings: JsonStore::new(std::path::PathBuf::from("settings.json")),
             secrets: SecretsStore::new(std::path::PathBuf::from("secrets.json")),
@@ -183,6 +190,12 @@ impl Storage {
     #[must_use]
     pub fn instances(&self) -> &InstanceRepo {
         &self.instances
+    }
+
+    /// Repository of the server list.
+    #[must_use]
+    pub fn servers(&self) -> &ServerRepo {
+        &self.servers
     }
 
     /// Repository of benchmark results.

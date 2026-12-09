@@ -101,6 +101,11 @@ mod tests {
     /// would be a race.
     const TEST_KEY: &str = r"Software\MinLauncher\tests\autostart";
 
+    /// A separate key: the last-write time of a key changes when any of
+    /// its values change, so this test must not race with the others.
+    #[cfg(windows)]
+    const UNCHANGED_TEST_KEY: &str = r"Software\MinLauncher\tests\autostart-unchanged";
+
     #[test]
     fn the_command_line_names_the_executable_of_the_launcher() {
         let command = command_line().unwrap();
@@ -152,5 +157,44 @@ mod tests {
         // Removing a value that is not there is what the player asked
         // for, and it is not an error.
         write_value(TEST_KEY, "never-written", None).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn writing_the_same_value_does_not_touch_the_registry() {
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+        let name = "already-correct";
+        let command = r#""C:\games\minlaucher.exe""#;
+        write_value(UNCHANGED_TEST_KEY, name, Some(command)).unwrap();
+
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(UNCHANGED_TEST_KEY)
+            .unwrap();
+        let stamp = |key: &RegKey| {
+            let time = key.query_info().unwrap().last_write_time;
+            (time.dwHighDateTime, time.dwLowDateTime)
+        };
+        let before = stamp(&key);
+
+        write_value(UNCHANGED_TEST_KEY, name, Some(command)).unwrap();
+
+        assert_eq!(
+            stamp(&key),
+            before,
+            "an unchanged value must not be written"
+        );
+        let written: String = key.get_value(name).unwrap();
+        assert_eq!(written, command);
+
+        // A real change does move the timestamp, so the assertion above
+        // really measures the absence of a write. Registry timestamps can
+        // share a coarse tick with the previous write, so give the clock a
+        // moment before proving that a changed value is written.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_value(UNCHANGED_TEST_KEY, name, Some("changed")).unwrap();
+        assert_ne!(stamp(&key), before);
+
+        write_value(UNCHANGED_TEST_KEY, name, None).unwrap();
     }
 }

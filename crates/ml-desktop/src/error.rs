@@ -103,7 +103,7 @@ impl From<ml_core::Error> for IpcError {
 
         let code = match &error {
             E::InvalidInput(_) => ErrorCode::InvalidInput,
-            E::UnknownVersion(_) => ErrorCode::NotFound,
+            E::UnknownVersion(_) | E::UnknownAccount(_) => ErrorCode::NotFound,
             E::Io { .. } | E::ChecksumMismatch { .. } | E::Storage(_) | E::Json { .. } => {
                 ErrorCode::Storage
             }

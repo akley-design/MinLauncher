@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "ml-bench"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "chrono",
  "criterion",
@@ -2901,11 +2901,12 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
 name = "ml-core"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "chrono",
  "dirs",
@@ -2916,15 +2917,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "winreg",
 ]
 
 [[package]]
 name = "ml-desktop"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "embed-resource",
  "fs2",
@@ -2957,12 +2958,13 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
  "zip 9.0.5",
 ]
 
 [[package]]
 name = "ml-launch"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "ml-core",
  "ml-minecraft",
@@ -2977,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "ml-minecraft"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "chrono",
  "futures",
@@ -2996,12 +2998,15 @@ dependencies = [
 
 [[package]]
 name = "ml-storage"
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 dependencies = [
  "aes-gcm",
  "chrono",
  "getrandom 0.4.3",
+ "hex",
+ "keyring",
  "ml-core",
+ "parking_lot",
  "pbkdf2",
  "r2d2",
  "r2d2_sqlite",
@@ -3011,7 +3016,6 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tracing",
- "uuid",
 ]
 
 [[package]]

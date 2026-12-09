@@ -36,13 +36,16 @@ fn apply_max_fps(options_path: &Path, backup_path: &Path) -> Result<()> {
     let mut options = parse_options(&original);
     for (key, value) in [
         ("renderDistance", "4"),
-        ("simulationDistance", "4"),
+        // Minecraft 26.3 rejects a simulation distance below 5 and a framerate
+        // cap above 260. Values outside the accepted range are ignored with
+        // an error in the game log, so keep the profile inside it.
+        ("simulationDistance", "5"),
         ("graphicsMode", "0"),
         ("ao", "false"),
         ("renderClouds", "\"false\""),
         ("particles", "0"),
         ("vsync", "false"),
-        ("maxFps", "500"),
+        ("maxFps", "260"),
         ("mipmapLevels", "0"),
         ("entityShadows", "false"),
         ("biomeBlendRadius", "0"),
@@ -56,7 +59,15 @@ fn apply_max_fps(options_path: &Path, backup_path: &Path) -> Result<()> {
         .map(|(key, value)| format!("{key}:{value}"))
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(options_path, format!("{contents}\n")).map_err(|error| Error::io(options_path, error))
+    let updated = format!("{contents}\n");
+
+    // The profile is applied on every launch. A file that already says
+    // exactly what we would write is left alone: rewriting it would
+    // only change its timestamp and make Minecraft read it again.
+    if original == updated {
+        return Ok(());
+    }
+    fs::write(options_path, updated).map_err(|error| Error::io(options_path, error))
 }
 
 fn restore(options_path: &Path, backup_path: &Path) -> Result<()> {
@@ -105,11 +116,11 @@ mod tests {
         for expected in [
             "language:ru_ru",
             "renderDistance:4",
-            "simulationDistance:4",
+            "simulationDistance:5",
             "graphicsMode:0",
             "ao:false",
             "vsync:false",
-            "maxFps:500",
+            "maxFps:260",
             "entityDistanceScaling:0.5",
         ] {
             assert!(written.lines().any(|line| line == expected), "{expected}");
@@ -129,6 +140,37 @@ mod tests {
 
         assert_eq!(fs::read_to_string(options).unwrap(), original);
         assert!(!directory.path().join(BACKUP_FILE).exists());
+    }
+
+    #[test]
+    fn an_already_applied_profile_does_not_rewrite_the_file() {
+        use std::time::{Duration, SystemTime};
+
+        let directory = tempdir().unwrap();
+        let options = directory.path().join(OPTIONS_FILE);
+        fs::write(&options, "language:ru_ru\nrenderDistance:32\n").unwrap();
+
+        apply_profile(directory.path(), GamePerformanceProfile::MaxFps).unwrap();
+        let written = fs::read_to_string(&options).unwrap();
+
+        // An old, known timestamp makes the absence of a write visible.
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&options)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        apply_profile(directory.path(), GamePerformanceProfile::MaxFps).unwrap();
+
+        assert_eq!(fs::read_to_string(&options).unwrap(), written);
+        assert_eq!(fs::metadata(&options).unwrap().modified().unwrap(), old);
+        // The backup of the first pass is still there.
+        assert_eq!(
+            fs::read_to_string(directory.path().join(BACKUP_FILE)).unwrap(),
+            "language:ru_ru\nrenderDistance:32\n"
+        );
     }
 
     #[test]

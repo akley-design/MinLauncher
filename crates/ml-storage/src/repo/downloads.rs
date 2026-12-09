@@ -136,10 +136,10 @@ impl DownloadRepo {
     /// The task of a re-queued entry is the task of the last one that
     /// wanted the file.
     ///
-    //// shortcut: a file that two tasks share belongs to the one that
-    //// touched it last, and not to both of them; the queue has one row
-    //// per address, and a row cannot be in two groups at once. Give the
-    //// shared libraries a task of their own when it starts to matter.
+    /// A file that two tasks share belongs to the one that touched it
+    /// last, and not to both of them; the queue has one row per address,
+    /// and a row cannot be in two groups at once. Give the shared
+    /// libraries a task of their own when it starts to matter.
     pub fn enqueue_all(&self, entries: &[DownloadEntry]) -> Result<()> {
         if entries.is_empty() {
             return Ok(());

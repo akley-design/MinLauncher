@@ -11,6 +11,7 @@ pub mod downloads;
 pub mod instances;
 pub mod jres;
 pub mod libraries;
+pub mod servers;
 pub mod versions;
 
 use rusqlite::Error as SqliteError;

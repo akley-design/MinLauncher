@@ -151,12 +151,34 @@ pub fn plan_install(
     layout: &InstallLayout,
     asset_index: &AssetIndex,
 ) -> Result<InstallPlan> {
+    Ok(build_install_plan(version, layout, asset_index, true))
+}
+
+/// Build a complete file inventory, including files that are already valid.
+///
+/// This is used by `MinRepair` to report an accurate checked-file count. The
+/// ordinary install planner continues to omit files that pass size and hash
+/// checks.
+pub fn plan_install_all(
+    version: &VersionJson,
+    layout: &InstallLayout,
+    asset_index: &AssetIndex,
+) -> Result<InstallPlan> {
+    Ok(build_install_plan(version, layout, asset_index, false))
+}
+
+fn build_install_plan(
+    version: &VersionJson,
+    layout: &InstallLayout,
+    asset_index: &AssetIndex,
+    skip_valid: bool,
+) -> InstallPlan {
     let mut files = Vec::new();
     let mut libraries = version.resolve_libraries(layout.platform, Some(&version.id));
 
     if let Some(client) = &version.downloads.client {
         let target = layout.client_jar(&version.id);
-        push_if_missing(
+        push_file(
             &mut files,
             PlannedFile {
                 url: client.url.clone(),
@@ -165,6 +187,7 @@ pub fn plan_install(
                 size: Some(client.size),
                 kind: FileKind::Client,
             },
+            skip_valid,
         );
     }
 
@@ -173,7 +196,7 @@ pub fn plan_install(
         if let Some(relative) = library.artifact_path() {
             let target = layout.library_path(&relative);
             let download = library.artifact.as_ref();
-            push_if_missing(
+            push_file(
                 &mut files,
                 PlannedFile {
                     url: download.map_or_else(String::new, |file| file.url.clone()),
@@ -182,6 +205,7 @@ pub fn plan_install(
                     size: download.map(|file| file.size),
                     kind: FileKind::Library,
                 },
+                skip_valid,
             );
         }
 
@@ -190,7 +214,7 @@ pub fn plan_install(
                 continue;
             };
             let target = layout.library_path(&relative);
-            push_if_missing(
+            push_file(
                 &mut files,
                 PlannedFile {
                     url: download.url.clone(),
@@ -199,6 +223,7 @@ pub fn plan_install(
                     size: Some(download.size),
                     kind: FileKind::Native,
                 },
+                skip_valid,
             );
         }
     }
@@ -211,7 +236,7 @@ pub fn plan_install(
             continue;
         }
         let target = layout.asset_path(&object.hash);
-        push_if_missing(
+        push_file(
             &mut files,
             PlannedFile {
                 url: asset_url(ASSET_HOST, &object.hash),
@@ -220,22 +245,24 @@ pub fn plan_install(
                 size: Some(object.size),
                 kind: FileKind::Asset,
             },
+            skip_valid,
         );
     }
 
     let total_size = files.iter().filter_map(|file| file.size).sum();
 
-    Ok(InstallPlan {
+    InstallPlan {
         version_id: version.id.clone(),
         files,
         libraries: std::mem::take(&mut libraries),
         total_size,
-    })
+    }
 }
 
 /// Add a file to the plan unless it is already on disk.
-fn push_if_missing(files: &mut Vec<PlannedFile>, file: PlannedFile) {
-    if let Ok(metadata) = std::fs::metadata(&file.target)
+fn push_file(files: &mut Vec<PlannedFile>, file: PlannedFile, skip_valid: bool) {
+    if skip_valid
+        && let Ok(metadata) = std::fs::metadata(&file.target)
         && let Some(size) = file.size
         && metadata.len() == size.cast_unsigned()
         && file
@@ -326,6 +353,7 @@ pub fn verify_file(path: &std::path::Path, expected: &str) -> Result<()> {
 mod tests {
     use super::*;
     use ml_core::{OsArch, OsName};
+    use sha1::Digest;
 
     const VERSION: &str = r#"{
         "id": "26.3",
@@ -466,7 +494,7 @@ mod tests {
         };
         let mut plan = Vec::new();
 
-        push_if_missing(&mut plan, file);
+        push_file(&mut plan, file, true);
 
         assert_eq!(plan, []);
     }
@@ -485,9 +513,33 @@ mod tests {
         };
         let mut plan = Vec::new();
 
-        push_if_missing(&mut plan, file);
+        push_file(&mut plan, file, true);
 
         assert_eq!(plan.len(), 1);
+    }
+
+    #[test]
+    fn complete_inventory_keeps_valid_files_while_install_plan_skips_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = layout(&dir);
+        let mut version = VersionJson::parse(VERSION.as_bytes()).unwrap();
+        let index = AssetIndex::parse(ASSETS.as_bytes()).unwrap();
+        let client_path = layout.client_jar(&version.id);
+        std::fs::create_dir_all(client_path.parent().unwrap()).unwrap();
+        let client = vec![0; 41_483_720];
+        let digest = sha1::Sha1::digest(&client);
+        version.downloads.client.as_mut().unwrap().sha1 = hex::encode(digest);
+        std::fs::write(&client_path, client).unwrap();
+
+        let all = plan_install_all(&version, &layout, &index).unwrap();
+        let missing = plan_install(&version, &layout, &index).unwrap();
+        assert!(all.files.iter().any(|file| file.kind == FileKind::Client));
+        assert!(
+            !missing
+                .files
+                .iter()
+                .any(|file| file.kind == FileKind::Client)
+        );
     }
 
     #[test]

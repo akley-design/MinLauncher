@@ -94,28 +94,26 @@ impl LaunchRequest {
 
         if let Some(loader) = &self.loader {
             for library in &loader.libraries {
-                if library.artifact.is_none() {
+                // The path of the document wins over the coordinate: a
+                // coordinate read back can name a file that was never
+                // downloaded (Gradle-style `@jar` suffixes, versions
+                // that look like extensions).
+                let Some(path) = library.artifact_path() else {
                     continue;
-                }
+                };
                 taken.insert(library.coordinate.identity());
-                entries.push(
-                    self.library_directory
-                        .join(library.coordinate.artifact_path()),
-                );
+                entries.push(self.library_directory.join(path));
             }
         }
 
         for library in &self.libraries {
-            if library.artifact.is_none() {
+            let Some(path) = library.artifact_path() else {
                 continue;
-            }
+            };
             if !taken.insert(library.coordinate.identity()) {
                 continue;
             }
-            entries.push(
-                self.library_directory
-                    .join(library.coordinate.artifact_path()),
-            );
+            entries.push(self.library_directory.join(path));
         }
 
         entries
@@ -284,6 +282,10 @@ fn build_jvm_arguments(
     classpath: &str,
 ) -> Vec<String> {
     let version_id = Some(request.version.id.as_str());
+    let player_names_a_collector = request
+        .extra_jvm_args
+        .iter()
+        .any(|argument| ml_core::config::is_collector_flag(argument));
     let mut version_arguments = substitute_all(
         &request
             .version
@@ -294,11 +296,7 @@ fn build_jvm_arguments(
 
     // The JVM refuses two collectors, so a player choice replaces the
     // collector that came from the version document.
-    if request
-        .extra_jvm_args
-        .iter()
-        .any(|argument| ml_core::config::is_collector_flag(argument))
-    {
+    if player_names_a_collector {
         version_arguments.retain(|argument| !ml_core::config::is_collector_flag(argument));
     }
 
@@ -324,15 +322,66 @@ fn build_jvm_arguments(
         .version
         .arguments
         .resolve_jvm(platform, version_id, features);
+    // The `arguments.jvm` of the version can name a collector of its own;
+    // the choice of the player replaces it for the same reason — the
+    // virtual machine refuses two of them, no matter which section each
+    // came from.
+    if player_names_a_collector {
+        version_jvm_arguments.retain(|argument| !ml_core::config::is_collector_flag(argument));
+    }
     if player_names_heap {
         version_jvm_arguments.retain(|argument| !is_heap_flag(argument));
     }
-    jvm_arguments.extend(substitute_all(&version_jvm_arguments, values));
+    // The argument after `-p` is a module path, not a classpath: the
+    // game jar there becomes an automatic module ("client") that
+    // collides with the patched game module (`minecraft`) the loader
+    // builds itself — "Modules client and minecraft export package …".
+    // Forge and NeoForge profiles put `${classpath}` there, so that one
+    // argument is substituted with the libraries only; `-cp` keeps the
+    // game jar first, as the vanilla documents expect.
+    let separator = crate::args::classpath_separator();
+    let library_classpath = request
+        .classpath_entries()
+        .iter()
+        .map(|path| crate::args::path_to_string(path))
+        .collect::<Vec<_>>()
+        .join(&separator.to_string());
+    let mut module_values: BTreeMap<&str, String> = values.clone();
+    module_values.insert("classpath", library_classpath);
+    let mut module_path_next = false;
+    for argument in &version_jvm_arguments {
+        let map = if module_path_next {
+            &module_values
+        } else {
+            values
+        };
+        jvm_arguments.push(crate::args::substitute(argument, map));
+        module_path_next = argument == "-p";
+    }
     jvm_arguments.extend(launcher_jvm_arguments(
         &version_jvm_arguments,
         session,
         classpath,
     ));
+
+    // The loader profiles of the FML family carry an ignore list for the
+    // bootstrap layer, ending in the game jar's file name
+    // (`${version_name}.jar`). Our game jar is called `client.jar`, which
+    // the list does not match, so it leaks into the loader layer as the
+    // automatic module `client` and collides with the patched game
+    // module: "Modules client and minecraft export package …". Naming
+    // our jar in the list restores the intended exclusion.
+    if let Some(file_name) = request.client_jar.file_name() {
+        let file_name = file_name.to_string_lossy();
+        for argument in &mut jvm_arguments {
+            if let Some(list) = argument.strip_prefix("-DignoreList=")
+                && !list.split(',').any(|entry| entry == file_name)
+            {
+                argument.push(',');
+                argument.push_str(&file_name);
+            }
+        }
+    }
 
     // Loader arguments follow the game arguments so the game's values win.
     if let Some(loader) = &request.loader {
@@ -578,12 +627,148 @@ mod tests {
     }
 
     #[test]
+    fn the_module_path_excludes_the_game_jar_but_the_classpath_keeps_it() {
+        // Forge/NeoForge profiles put `${classpath}` on the module path
+        // with `-p`. The game jar there becomes an automatic module that
+        // collides with the patched game module, so only that argument
+        // loses it; `-cp` keeps the game jar first.
+        let forge = r#"{
+            "id": "1.20.1-forge-47.4.10",
+            "type": "release",
+            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            "arguments": {
+                "jvm": [
+                    "-p", "${library_directory}${classpath_separator}${classpath}",
+                    "-cp", "${classpath}"
+                ],
+                "game": ["--launchTarget", "forgeclient"]
+            }
+        }"#;
+        let mut request = request();
+        request.version = VersionJson::parse(forge.as_bytes()).unwrap();
+        request.libraries = Vec::new();
+
+        let command = build_command(&request, platform(), &FeatureSet::none(), "release").unwrap();
+        let joined = command.arguments.join(" ");
+        let module_path = command
+            .arguments
+            .iter()
+            .position(|argument| argument == "-p")
+            .map(|index| command.arguments[index + 1].clone())
+            .expect("the module path argument");
+        assert!(
+            !module_path.contains("client.jar"),
+            "the game jar must not be on the module path: {module_path}"
+        );
+        let classpath = command
+            .arguments
+            .iter()
+            .position(|argument| argument == "-cp")
+            .map(|index| command.arguments[index + 1].clone())
+            .expect("the classpath argument");
+        assert!(
+            classpath.contains("client.jar"),
+            "the game jar stays on the classpath: {classpath}"
+        );
+        assert!(joined.contains("forgeclient"), "{joined}");
+    }
+
+    #[test]
+    fn the_game_jar_is_named_in_the_loader_ignore_list() {
+        // FML profiles end their ignore list with the game jar's file
+        // name; ours is `client.jar`, so it is appended explicitly.
+        let forge = r#"{
+            "id": "1.20.1-forge-47.4.10",
+            "type": "release",
+            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            "arguments": {
+                "jvm": ["-DignoreList=client-extra,${version_name}.jar"],
+                "game": ["--launchTarget", "forgeclient"]
+            }
+        }"#;
+        let mut request = request();
+        request.version = VersionJson::parse(forge.as_bytes()).unwrap();
+        request.libraries = Vec::new();
+
+        let command = build_command(&request, platform(), &FeatureSet::none(), "release").unwrap();
+        let ignore = command
+            .arguments
+            .iter()
+            .find(|argument| argument.starts_with("-DignoreList="))
+            .expect("the ignore list argument");
+        assert!(ignore.ends_with(",client.jar"), "{ignore}");
+    }
+
+    #[test]
+    fn classpath_entries_use_the_document_path_not_the_coordinate() {
+        // NeoForge writes Gradle-style coordinates (`loader:4.0.24@jar`):
+        // the path built back from the coordinate names a file that was
+        // never downloaded, so the entry must come from the document.
+        let neoforge = r#"{
+            "id": "1.21.1-neoforge-21.1.10",
+            "type": "release",
+            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            "libraries": [
+                {"name": "net.neoforged.fancymodloader:loader:4.0.24@jar",
+                 "downloads": {"artifact": {"path": "net/neoforged/fancymodloader/loader/4.0.24/loader-4.0.24.jar", "sha1": "a", "size": 1, "url": "https://example.invalid/loader.jar"}}}
+            ],
+            "arguments": {"jvm": [], "game": ["--launchTarget", "forgeclient"]}
+        }"#;
+        let mut request = request();
+        request.version = VersionJson::parse(neoforge.as_bytes()).unwrap();
+        request.libraries = request
+            .version
+            .resolve_libraries(platform(), Some("1.21.1-neoforge-21.1.10"));
+
+        let entries = request.classpath_entries();
+        assert!(
+            entries.iter().any(|path| path
+                .to_string_lossy()
+                .ends_with("net/neoforged/fancymodloader/loader/4.0.24/loader-4.0.24.jar")),
+            "{entries:?}"
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|path| path.to_string_lossy().contains('@')),
+            "{entries:?}"
+        );
+    }
+
+    #[test]
     fn the_choice_of_the_player_replaces_the_collector_of_the_version() {
         let mut request = request();
         request.extra_jvm_args = vec!["-XX:+UseG1GC".to_string()];
         let command = build_command(&request, platform(), &FeatureSet::none(), "release").unwrap();
 
         // The JVM refuses to start when two collectors are named at once.
+        let collectors: Vec<&String> = command
+            .arguments
+            .iter()
+            .filter(|argument| ml_core::config::is_collector_flag(argument))
+            .collect();
+        assert_eq!(collectors, vec!["-XX:+UseG1GC"]);
+    }
+
+    #[test]
+    fn the_choice_of_the_player_replaces_the_collector_of_the_arguments_jvm() {
+        // A version document that names a collector in its own
+        // `arguments.jvm` — and not in `default-user-jvm` — must be
+        // replaced all the same: the JVM refuses two collectors, no
+        // matter which section each came from.
+        let version = r#"{
+            "id": "26.3", "type": "release",
+            "mainClass": "net.minecraft.client.main.Main", "assets": "34",
+            "arguments": {
+                "jvm": ["-XX:+UseZGC", "-cp", "${classpath}"],
+                "game": ["--username", "${auth_player_name}"]
+            }
+        }"#;
+        let mut request = request();
+        request.version = VersionJson::parse(version.as_bytes()).unwrap();
+        request.extra_jvm_args = vec!["-XX:+UseG1GC".to_string()];
+        let command = build_command(&request, platform(), &FeatureSet::none(), "release").unwrap();
+
         let collectors: Vec<&String> = command
             .arguments
             .iter()

@@ -18,7 +18,6 @@ thiserror.workspace = true
 tracing.workspace = true
 dirs.workspace = true
 regex.workspace = true
-uuid.workspace = true
 chrono.workspace = true
 md-5.workspace = true
 

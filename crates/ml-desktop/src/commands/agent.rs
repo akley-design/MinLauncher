@@ -48,8 +48,40 @@ pub struct Agent {
 /// can be asked about it later.
 #[must_use]
 pub fn prepare(paths: &AppPaths, version_id: &str) -> Option<Agent> {
-    let target = paths.agent_jar();
     let report = paths.agent_report(version_id);
+    prepare_with_report(paths, report)
+}
+
+/// Prepare a fresh report and control directory for a player-started benchmark.
+#[must_use]
+pub fn prepare_for_benchmark(paths: &AppPaths, run_id: &str) -> Option<Agent> {
+    let directory = benchmark_run_directory(paths, run_id)?;
+    if std::fs::create_dir_all(&directory).is_err() {
+        return None;
+    }
+    let report = directory.join("agent-report.json");
+    prepare_with_report(paths, report)
+}
+
+/// Directory used by the Java agent's marker-file protocol.
+#[must_use]
+pub fn benchmark_control_directory(paths: &AppPaths, run_id: &str) -> Option<PathBuf> {
+    Some(benchmark_run_directory(paths, run_id)?.join("control"))
+}
+
+/// Return the directory used for one interactive benchmark run.
+pub fn benchmark_run_directory(paths: &AppPaths, run_id: &str) -> Option<PathBuf> {
+    let id = uuid::Uuid::parse_str(run_id).ok()?;
+    Some(
+        paths
+            .benchmarks_dir
+            .join("interactive")
+            .join(id.to_string()),
+    )
+}
+
+fn prepare_with_report(paths: &AppPaths, report: PathBuf) -> Option<Agent> {
+    let target = paths.agent_jar();
 
     if !target.is_file() {
         // The jar is not in place yet. It is looked for next to the
@@ -74,9 +106,13 @@ pub fn prepare(paths: &AppPaths, version_id: &str) -> Option<Agent> {
         return None;
     }
 
-    // The report of the last run of this version is removed, so that a
-    // report that is not written by this run is not mistaken for one.
-    let _ = std::fs::remove_file(&report);
+    // An old report must never be mistaken for this launch's result.
+    if let Err(error) = std::fs::remove_file(&report)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("cannot remove the previous agent report: {error}");
+        return None;
+    }
 
     Some(Agent {
         jar: target,

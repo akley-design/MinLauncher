@@ -584,4 +584,16 @@ mod tests {
         ensure_game_directory(&session).unwrap();
         assert!(session.game_directory.is_dir());
     }
+
+    #[test]
+    fn a_quick_play_address_reaches_its_placeholder() {
+        let mut session = session();
+        session.quick_play_multiplayer = Some("mc.example.com:25565".into());
+
+        let values = session.placeholders();
+        assert_eq!(
+            values.get("quickPlayMultiplayer").map(String::as_str),
+            Some("mc.example.com:25565")
+        );
+    }
 }

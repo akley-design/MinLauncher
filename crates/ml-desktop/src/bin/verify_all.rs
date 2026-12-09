@@ -852,6 +852,11 @@ async fn launch_one(
         width: Some(854),
         height: Some(480),
         java_path: None,
+        quick_play_multiplayer: None,
+        benchmark_mode: false,
+        benchmark_flags_profile: None,
+        benchmark_campaign_id: None,
+        benchmark_campaign_step: None,
     };
     let request = match build_request_from(
         &context.storage,

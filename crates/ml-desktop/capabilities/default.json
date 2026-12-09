@@ -24,6 +24,18 @@
       "allow": [
         { "path": "$APPDATA/MinLauncher/**" },
         { "path": "$LOCALAPPDATA/MinLauncher/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/MinLauncher/secrets.json" },
+        { "path": "$APPDATA/MinLauncher/secrets.json.tmp" },
+        { "path": "$APPDATA/MinLauncher/*.db" },
+        { "path": "$APPDATA/MinLauncher/*.db-wal" },
+        { "path": "$APPDATA/MinLauncher/*.db-shm" },
+        { "path": "$LOCALAPPDATA/MinLauncher/secrets.json" },
+        { "path": "$LOCALAPPDATA/MinLauncher/secrets.json.tmp" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db-wal" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db-shm" }
       ]
     },
     {
@@ -31,6 +43,18 @@
       "allow": [
         { "path": "$APPDATA/MinLauncher/**" },
         { "path": "$LOCALAPPDATA/MinLauncher/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/MinLauncher/secrets.json" },
+        { "path": "$APPDATA/MinLauncher/secrets.json.tmp" },
+        { "path": "$APPDATA/MinLauncher/*.db" },
+        { "path": "$APPDATA/MinLauncher/*.db-wal" },
+        { "path": "$APPDATA/MinLauncher/*.db-shm" },
+        { "path": "$LOCALAPPDATA/MinLauncher/secrets.json" },
+        { "path": "$LOCALAPPDATA/MinLauncher/secrets.json.tmp" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db-wal" },
+        { "path": "$LOCALAPPDATA/MinLauncher/*.db-shm" }
       ]
     }
   ]

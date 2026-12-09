@@ -20,9 +20,11 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 chrono.workspace = true
-uuid.workspace = true
+parking_lot.workspace = true
 aes-gcm.workspace = true
 getrandom.workspace = true
+hex.workspace = true
+keyring.workspace = true
 pbkdf2.workspace = true
 sha2.workspace = true
 

@@ -57,6 +57,39 @@ impl JavaOrigin {
     }
 }
 
+/// Whether an explicit `java_path` from IPC is safe to probe.
+///
+/// The path must name a real `java`/`javaw` executable: anything else
+/// (a script, a game mod, `C:\Windows\System32\calc.exe`) would be
+/// started by the launcher as a child process.
+pub fn validate_explicit_java_path(path: &Path) -> Result<()> {
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.len() > 1024 || text.bytes().any(|b| b == 0) {
+        return Err(Error::InvalidInput("the java path is invalid".into()));
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(
+        file_name.as_str(),
+        "java" | "java.exe" | "javaw" | "javaw.exe"
+    ) {
+        return Err(Error::InvalidInput(
+            "the java path must point at a java executable".into(),
+        ));
+    }
+    let metadata = std::fs::metadata(path).map_err(|e| Error::io(path, e))?;
+    if !metadata.is_file() {
+        return Err(Error::InvalidInput("the java path is not a file".into()));
+    }
+    // A `java` next to a `release` file is a real installation; anything
+    // else is at least a file with the right name. The version check in
+    // `installation_at` still decides whether it is new enough.
+    Ok(())
+}
+
 /// The name of the `java` executable on this platform.
 #[must_use]
 pub fn java_executable_name() -> &'static str {
@@ -280,6 +313,18 @@ pub fn find_runtime(
     runtime: &JavaRuntime,
     explicit: Option<&Path>,
 ) -> Result<JavaInstallation> {
+    // A compromised frontend can pass any path as `java_path`. Reject
+    // anything that is not an actual `java` executable before it is
+    // probed or started — and say so in the log: a player whose
+    // hand-typed path is rejected must not be left to wonder why
+    // another Java was taken.
+    let explicit = explicit.filter(|path| match validate_explicit_java_path(path) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!("the Java at {} was not used: {error}", path.display());
+            false
+        }
+    });
     // The first candidate that is new enough wins.
     for (home, origin) in preferred_candidates(paths, runtime, explicit) {
         if let Some(installation) = installation_at(&home, origin, runtime.major_version) {
@@ -580,5 +625,22 @@ mod tests {
         let runtime = JavaRuntime::new("java-runtime-epsilon", 99);
         let error = find_runtime(&paths, &runtime, None).unwrap_err();
         assert!(matches!(error, Error::NoJavaRuntime(99)));
+    }
+
+    #[test]
+    fn hostile_java_paths_are_rejected() {
+        // A2: simulated IPC passes an arbitrary executable as java_path.
+        assert!(validate_explicit_java_path(Path::new("C:/Windows/System32/calc.exe")).is_err());
+        assert!(validate_explicit_java_path(Path::new("/tmp/evil.sh")).is_err());
+        assert!(validate_explicit_java_path(Path::new("")).is_err());
+    }
+
+    #[test]
+    fn a_real_java_filename_passes_the_shape_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = java_executable_name();
+        let exe = dir.path().join(name);
+        std::fs::write(&exe, b"x").unwrap();
+        assert!(validate_explicit_java_path(&exe).is_ok());
     }
 }

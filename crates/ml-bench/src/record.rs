@@ -102,6 +102,11 @@ pub fn record_id(metric: Metric, scenario: &str, suite: &str) -> String {
 }
 
 /// Turn a series into a record.
+///
+/// `None` when the series has no summary or the metadata cannot be
+/// serialised — the second cannot happen for the types it holds, but a
+/// measurement that silently loses its metadata would be a measurement
+/// that cannot be compared, so the failure is logged.
 #[must_use]
 pub fn to_record(
     metric: Metric,
@@ -124,12 +129,22 @@ pub fn to_record(
     record.p99 = summary.p99;
     record.mean = summary.mean;
     record.stddev = summary.stddev;
-    record.meta_json = meta.to_json().ok();
+    match meta.to_json() {
+        Ok(json) => record.meta_json = Some(json),
+        Err(error) => tracing::warn!(
+            "the metadata of {} under {scenario} was not stored: {error}",
+            metric.as_str()
+        ),
+    }
 
     Some(record)
 }
 
 /// Store a series in the database.
+///
+/// `None` when the record could not be built or the database refused;
+/// the refusal is logged, because a measurement that was silently
+/// dropped looks on the screen like a measurement that was never taken.
 #[must_use]
 pub fn store(
     storage: &Storage,
@@ -139,8 +154,16 @@ pub fn store(
     meta: &Meta,
 ) -> Option<BenchmarkRecord> {
     let record = to_record(metric, scenario, series, meta)?;
-    storage.benchmarks().insert(&record).ok()?;
-    Some(record)
+    match storage.benchmarks().insert(&record) {
+        Ok(()) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                "the measurement of {} under {scenario} was not stored: {error}",
+                metric.as_str()
+            );
+            None
+        }
+    }
 }
 
 /// Read back the series of a metric, from the stored record.
@@ -150,10 +173,16 @@ pub fn store(
 /// is enough to compare, and it is honest about what it is.
 #[must_use]
 pub fn load(storage: &Storage, metric: Metric, scenario: &str) -> Option<Series> {
-    let record = storage
-        .benchmarks()
-        .latest(metric.as_str(), scenario)
-        .ok()??;
+    let record = match storage.benchmarks().latest(metric.as_str(), scenario) {
+        Ok(record) => record?,
+        Err(error) => {
+            tracing::warn!(
+                "cannot read the stored measurement of {} under {scenario}: {error}",
+                metric.as_str()
+            );
+            return None;
+        }
+    };
     Some(Series::from_samples(vec![
         record.p50,
         record.p95,
@@ -165,10 +194,16 @@ pub fn load(storage: &Storage, metric: Metric, scenario: &str) -> Option<Series>
 /// Read back the metadata of the last measurement of a metric.
 #[must_use]
 pub fn load_meta(storage: &Storage, metric: Metric, scenario: &str) -> Option<Meta> {
-    let record = storage
-        .benchmarks()
-        .latest(metric.as_str(), scenario)
-        .ok()??;
+    let record = match storage.benchmarks().latest(metric.as_str(), scenario) {
+        Ok(record) => record?,
+        Err(error) => {
+            tracing::warn!(
+                "cannot read the metadata of {} under {scenario}: {error}",
+                metric.as_str()
+            );
+            return None;
+        }
+    };
     let json = record.meta_json?;
     serde_json::from_str(&json).ok()
 }

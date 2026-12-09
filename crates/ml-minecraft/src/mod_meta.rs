@@ -351,6 +351,83 @@ fn read_manifest(jar: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// What a jar says about the mod inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JarMod {
+    /// The identifier the loader uses.
+    pub id: String,
+    /// The display name the manifest publishes.
+    pub name: Option<String>,
+    /// The version the manifest publishes.
+    pub version: Option<String>,
+}
+
+/// Read the identity of the mod in a jar.
+///
+/// Fabric publishes `fabric.mod.json`; Forge and NeoForge publish `META-INF/mods.toml`
+/// (NeoForge also `META-INF/neoforge.mods.toml`). A jar without any of them is not a mod.
+#[allow(clippy::doc_markdown)] // The product name is written the way its owners write it.
+#[must_use]
+pub fn describe(jar: &Path) -> Option<JarMod> {
+    if let Some(document) = read_manifest(jar) {
+        let id = document.get("id")?.as_str()?.to_owned();
+        let field = |key: &str| {
+            document
+                .get(key)
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        };
+        return Some(JarMod {
+            id,
+            name: field("name"),
+            version: field("version"),
+        });
+    }
+
+    ["META-INF/mods.toml", "META-INF/neoforge.mods.toml"]
+        .iter()
+        .find_map(|entry| toml_mod(&read_entry(jar, entry)?))
+}
+
+/// The text of one entry inside a jar.
+fn read_entry(jar: &Path, name: &str) -> Option<String> {
+    let file = std::fs::File::open(jar).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut entry = archive.by_name(name).ok()?;
+    let mut text = String::new();
+    entry.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+/// The first `[[mods]]` entry of a Forge manifest, read line by line.
+///
+/// The manifest is TOML, but only three scalar keys matter here; a full parser would add a
+/// dependency for a name and a version.
+fn toml_mod(text: &str) -> Option<JarMod> {
+    let mut id = None;
+    let mut name = None;
+    let mut version = None;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches(['"', '\'']);
+        match key.trim() {
+            "modId" => id = Some(value.to_owned()),
+            "displayName" => name = Some(value.to_owned()),
+            // `${file.jarVersion}` is a placeholder the loader fills in, not a version.
+            "version" => version = (!value.starts_with("${")).then(|| value.to_owned()),
+            _ => {}
+        }
+    }
+    Some(JarMod {
+        id: id.filter(|id| !id.is_empty())?,
+        name,
+        version,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +460,54 @@ mod tests {
         writer.write_all(manifest.as_bytes()).unwrap();
         writer.finish().unwrap();
         path
+    }
+
+    #[test]
+    fn a_fabric_jar_reports_its_identity() {
+        let (_dir, jar) = jar_with(r#"{"id":"sodium","name":"Sodium","version":"0.6.0"}"#);
+
+        assert_eq!(
+            describe(&jar),
+            Some(JarMod {
+                id: "sodium".into(),
+                name: Some("Sodium".into()),
+                version: Some("0.6.0".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_forge_jar_reports_its_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = forge_jar_with(
+            "[[mods]]\nmodId = \"embeddium\"\ndisplayName = \"Embeddium\"\nversion = \"1.0.0\"\n",
+            dir.path(),
+        );
+        let identity = describe(&jar).unwrap();
+
+        assert_eq!(identity.id, "embeddium");
+        assert_eq!(identity.name.as_deref(), Some("Embeddium"));
+        assert_eq!(identity.version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn a_placeholder_version_is_not_reported_as_a_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = forge_jar_with(
+            "[[mods]]\nmodId = \"example\"\nversion = \"${file.jarVersion}\"\n",
+            dir.path(),
+        );
+
+        assert_eq!(describe(&jar).unwrap().version, None);
+    }
+
+    #[test]
+    fn a_jar_that_is_not_a_mod_has_no_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("plain.jar");
+        std::fs::write(&jar, b"not a zip").unwrap();
+
+        assert_eq!(describe(&jar), None);
     }
 
     #[test]

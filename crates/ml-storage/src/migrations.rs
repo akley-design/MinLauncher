@@ -198,6 +198,100 @@ pub const MIGRATIONS: &[Migration] = &[
     );
     ",
     },
+    Migration {
+        version: 4,
+        name: "interactive_benchmark_runs",
+        sql: r"
+    CREATE TABLE benchmark_runs (
+        id                    TEXT PRIMARY KEY,
+        instance_id           TEXT,
+        game_version          TEXT NOT NULL,
+        scene                 TEXT NOT NULL,
+        loader                TEXT NOT NULL,
+        java_version          TEXT NOT NULL,
+        resolution_width      INTEGER NOT NULL,
+        resolution_height     INTEGER NOT NULL,
+        graphics_profile      TEXT NOT NULL,
+        mods_fingerprint      TEXT NOT NULL,
+        options_fingerprint   TEXT NOT NULL,
+        compatibility_key    TEXT NOT NULL,
+        average_fps           REAL NOT NULL,
+        one_percent_low_fps   REAL NOT NULL,
+        peak_rss_mib          REAL NOT NULL,
+        peak_heap_mib         REAL NOT NULL,
+        startup_ms            REAL NOT NULL,
+        frames                INTEGER NOT NULL,
+        hardware_json         TEXT NOT NULL,
+        created_at            TEXT NOT NULL
+    );
+    CREATE INDEX idx_benchmark_runs_created ON benchmark_runs(created_at DESC);
+    ",
+    },
+    Migration {
+        version: 5,
+        name: "benchmark_heap_limit",
+        sql: r"ALTER TABLE benchmark_runs ADD COLUMN heap_limit_mib INTEGER;",
+    },
+    Migration {
+        version: 6,
+        name: "benchmark_jvm_profile_comparison",
+        sql: r"
+    ALTER TABLE benchmark_runs ADD COLUMN flags_profile TEXT NOT NULL DEFAULT 'unknown';
+    ALTER TABLE benchmark_runs ADD COLUMN comparison_key TEXT NOT NULL DEFAULT '';
+    ",
+    },
+    Migration {
+        version: 7,
+        name: "reviewable_benchmark_campaign_runs",
+        sql: r"
+    ALTER TABLE benchmark_runs ADD COLUMN campaign_id TEXT;
+    ALTER TABLE benchmark_runs ADD COLUMN campaign_pair_index INTEGER CHECK (campaign_pair_index IS NULL OR campaign_pair_index >= 0);
+    ALTER TABLE benchmark_runs ADD COLUMN is_valid INTEGER NOT NULL DEFAULT 1 CHECK (is_valid IN (0, 1));
+    ALTER TABLE benchmark_runs ADD COLUMN invalid_reason TEXT;
+    CREATE INDEX idx_benchmark_runs_campaign ON benchmark_runs(campaign_id, campaign_pair_index);
+    ",
+    },
+    Migration {
+        version: 8,
+        name: "resumable_benchmark_campaigns",
+        sql: r"
+    CREATE TABLE benchmark_campaigns (
+        id TEXT PRIMARY KEY,
+        instance_id TEXT NOT NULL,
+        game_version TEXT NOT NULL,
+        scene TEXT NOT NULL,
+        resolution_width INTEGER NOT NULL CHECK (resolution_width BETWEEN 320 AND 7680),
+        resolution_height INTEGER NOT NULL CHECK (resolution_height BETWEEN 200 AND 4320),
+        mods_fingerprint TEXT NOT NULL,
+        options_fingerprint TEXT NOT NULL,
+        graphics_profile TEXT NOT NULL,
+        next_run_index INTEGER NOT NULL DEFAULT 0 CHECK (next_run_index BETWEEN 0 AND 60),
+        status TEXT NOT NULL CHECK (status IN ('active', 'complete', 'cancelled')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_benchmark_campaign_single_active
+        ON benchmark_campaigns(status) WHERE status = 'active';
+    CREATE INDEX idx_benchmark_campaign_created ON benchmark_campaigns(created_at DESC);
+    ",
+    },
+    Migration {
+        version: 9,
+        name: "server_list",
+        sql: r"
+    -- The servers the player keeps in the launcher. The address is
+    -- unique without case: two entries for one server would be two
+    -- pings of the same machine.
+    CREATE TABLE servers (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        address    TEXT NOT NULL,
+        favorite   INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_servers_address ON servers(address COLLATE NOCASE);
+    ",
+    },
 ];
 
 /// The schema version a freshly created database ends up at.

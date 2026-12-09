@@ -16,6 +16,13 @@ use ml_core::{Error, Result};
 #[derive(Debug)]
 pub struct JsonStore<T> {
     path: PathBuf,
+    /// Held for the whole of an [`JsonStore::update`] cycle.
+    ///
+    /// Two updates that run at once would both start from the document
+    /// on the disk and one of the changes would be lost, and both would
+    /// write the same temporary file. One writer at a time; a reader
+    /// needs no lock, because every write is atomic.
+    update_lock: parking_lot::Mutex<()>,
     _marker: PhantomData<T>,
 }
 
@@ -28,6 +35,7 @@ where
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
+            update_lock: parking_lot::Mutex::new(()),
             _marker: PhantomData,
         }
     }
@@ -85,6 +93,7 @@ where
     /// # Errors
     /// Propagates any error from [`JsonStore::load`] or [`JsonStore::save`].
     pub fn update<T2>(&self, mutate: impl FnOnce(&mut T) -> T2) -> Result<T2> {
+        let _writer = self.update_lock.lock();
         let mut value = self.load()?;
         let result = mutate(&mut value);
         self.save(&value)?;

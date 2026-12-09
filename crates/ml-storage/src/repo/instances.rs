@@ -174,6 +174,40 @@ impl InstanceRepo {
             .map_err(|e| storage_error("cannot remove mod", &e))?;
         Ok(changed > 0)
     }
+
+    /// Replace the tracked mods of an instance as one database transaction.
+    pub fn replace_mods(&self, instance_id: &str, mods: &[InstanceMod]) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| storage_error("cannot start mod replacement", &e))?;
+        tx.execute(
+            "DELETE FROM instance_mods WHERE instance_id = ?1",
+            params![instance_id],
+        )
+        .map_err(|e| storage_error("cannot clear tracked mods", &e))?;
+        for entry in mods {
+            if entry.instance_id != instance_id {
+                return Err(ml_core::Error::InvalidInput(
+                    "cannot restore mods from another instance".into(),
+                ));
+            }
+            tx.execute(
+                "INSERT INTO instance_mods (instance_id, mod_id, version, enabled, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    entry.instance_id,
+                    entry.mod_id,
+                    entry.version,
+                    i64::from(entry.enabled),
+                    entry.source,
+                ],
+            )
+            .map_err(|e| storage_error("cannot restore a tracked mod", &e))?;
+        }
+        tx.commit()
+            .map_err(|e| storage_error("cannot commit tracked mod restore", &e))
+    }
 }
 
 fn row_to_instance(row: &Row<'_>) -> rusqlite::Result<Instance> {
@@ -264,5 +298,33 @@ mod tests {
 
         assert!(repo.delete("a").unwrap());
         assert_eq!(repo.list_mods("a").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn replaces_tracked_mods_atomically_for_one_instance() {
+        let (_db, repo) = repo();
+        repo.upsert(&instance("a")).unwrap();
+        repo.upsert_mod(&InstanceMod {
+            instance_id: "a".into(),
+            mod_id: "old".into(),
+            version: Some("1".into()),
+            enabled: true,
+            source: None,
+        })
+        .unwrap();
+        repo.replace_mods(
+            "a",
+            &[InstanceMod {
+                instance_id: "a".into(),
+                mod_id: "new".into(),
+                version: Some("2".into()),
+                enabled: true,
+                source: Some("modrinth:v2:hash".into()),
+            }],
+        )
+        .unwrap();
+        let mods = repo.list_mods("a").unwrap();
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].mod_id, "new");
     }
 }

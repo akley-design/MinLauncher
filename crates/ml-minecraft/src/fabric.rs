@@ -82,6 +82,19 @@ fn fabric_coordinate(name: &str) -> Option<Coordinate> {
     })
 }
 
+/// The base of a library URL, with the slash the path is joined with.
+///
+/// The metadata of Fabric ends its `url` with a slash, and the relative
+/// path of a library carries none of its own — a source that sends the
+/// base without one would glue the host and the path together.
+fn maven_base(url: &str) -> String {
+    let mut base = url.to_string();
+    if !base.ends_with('/') {
+        base.push('/');
+    }
+    base
+}
+
 /// The address of the profile of the loader.
 ///
 /// The *v1* endpoint is the one that carries the whole profile, the
@@ -185,7 +198,7 @@ impl FabricProfile {
             .iter()
             .filter_map(|library| {
                 let coordinate = fabric_coordinate(&library.name)?;
-                let base = library.url.as_deref().unwrap_or(MAVEN_URL);
+                let base = maven_base(library.url.as_deref().unwrap_or(MAVEN_URL));
                 let relative = coordinate.artifact_path();
                 let url = format!("{base}{relative}");
 
@@ -242,7 +255,7 @@ impl FabricProfile {
             .iter()
             .filter_map(|library| {
                 let coordinate = fabric_coordinate(&library.name)?;
-                let base = library.url.as_deref().unwrap_or(MAVEN_URL);
+                let base = maven_base(library.url.as_deref().unwrap_or(MAVEN_URL));
                 let relative = coordinate.artifact_path();
                 let url = format!("{base}{relative}");
                 let sha1 = library

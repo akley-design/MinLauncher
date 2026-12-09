@@ -42,6 +42,7 @@ pub mod compare;
 pub mod criterion;
 pub mod ingame;
 pub mod metric;
+pub mod minboost;
 pub mod record;
 pub mod report;
 pub mod samples;

@@ -65,6 +65,12 @@ const MARKER_TEMP_NAME: &str = ".extracted.tmp";
 /// The first line of the marker file: the format and the version of it.
 const MARKER_FORMAT: &str = "minlaucher-natives 1";
 
+/// Largest single file accepted from a native archive.
+const MAX_NATIVE_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Largest total uncompressed payload accepted from one native archive.
+const MAX_NATIVE_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// A file that was unpacked from a native jar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedFile {
@@ -74,6 +80,22 @@ pub struct ExtractedFile {
     pub size: u64,
     /// The path of the file inside the jar.
     pub entry: String,
+}
+
+fn validate_native_entry_size(size: u64) -> Result<()> {
+    if size > MAX_NATIVE_ENTRY_BYTES {
+        return Err(Error::InvalidInput(
+            "native archive entry exceeds the extraction limit".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_native_archive_size(current: u64, additional: u64) -> Result<u64> {
+    current
+        .checked_add(additional)
+        .filter(|total| *total <= MAX_NATIVE_ARCHIVE_BYTES)
+        .ok_or_else(|| Error::InvalidInput("native archive exceeds the extraction limit".into()))
 }
 
 /// The result of unpacking a whole batch of native jars.
@@ -331,6 +353,7 @@ pub fn extract_jar(jar: &Path, directory: &Path) -> Result<Vec<ExtractedFile>> {
     })?;
 
     let mut written = Vec::new();
+    let mut total_uncompressed = 0_u64;
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| {
@@ -347,12 +370,39 @@ pub fn extract_jar(jar: &Path, directory: &Path) -> Result<Vec<ExtractedFile>> {
             continue;
         }
 
+        let entry_size = entry.size();
+        validate_native_entry_size(entry_size).map_err(|_| {
+            Error::InvalidInput(format!(
+                "`{}` exceeds the native archive extraction limits",
+                jar.display()
+            ))
+        })?;
+        total_uncompressed =
+            validate_native_archive_size(total_uncompressed, entry_size).map_err(|_| {
+                Error::InvalidInput(format!(
+                    "`{}` exceeds the native archive extraction limits",
+                    jar.display()
+                ))
+            })?;
+
         // A jar entry may try to escape the directory; refuse it.
+        // `is_absolute` and `ParentDir` are platform-dependent (`C:` and
+        // `\` only split on Windows), so the hostile shapes are rejected
+        // explicitly too: drive letters, backslashes and NUL never occur
+        // in a genuine Mojang native.
         let relative = Path::new(&name);
-        if relative.is_absolute()
+        if name.is_empty()
+            || name.len() > 512
+            || name.bytes().any(|b| b == 0)
+            || name.contains('\\')
+            || name.contains(':')
+            || relative.is_absolute()
             || relative
                 .components()
                 .any(|component| matches!(component, std::path::Component::ParentDir))
+            || name
+                .split('/')
+                .any(|segment| segment == "." || segment == "..")
         {
             return Err(Error::InvalidInput(format!(
                 "`{}` contains an unsafe path `{name}`",
@@ -361,11 +411,22 @@ pub fn extract_jar(jar: &Path, directory: &Path) -> Result<Vec<ExtractedFile>> {
         }
 
         let target = directory.join(relative);
+        // A pre-planted symlink inside the natives directory would make
+        // `join` point outside it. Refuse symlinks instead of following.
+        if target
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err(Error::InvalidInput(format!(
+                "`{}` contains an unsafe path `{name}`",
+                jar.display()
+            )));
+        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
         }
 
-        let mut buffer = Vec::with_capacity(entry.size() as usize);
+        let mut buffer = Vec::with_capacity(entry_size as usize);
         entry
             .read_to_end(&mut buffer)
             .map_err(|e| Error::io(jar, e))?;
@@ -511,6 +572,39 @@ mod tests {
         let error = extract_jar(&jar, &dir.path().join("natives")).unwrap_err();
         assert!(matches!(error, Error::InvalidInput(_)));
         assert!(!dir.path().join("escaped.dll").exists());
+    }
+
+    #[test]
+    fn windows_and_dot_shapes_are_refused_too() {
+        // A3: simulated malicious native jar with drive/backslash/dot shapes.
+        for hostile in [
+            "C:/Windows/evil.dll",
+            "..\\evil.dll",
+            "a/./b.dll",
+            "a/../b.dll",
+            "C:evil.dll",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let jar = dir.path().join("evil.jar");
+            make_jar(&jar, &[(hostile, b"payload")]);
+            let error = extract_jar(&jar, &dir.path().join("natives")).unwrap_err();
+            assert!(
+                matches!(error, Error::InvalidInput(_)),
+                "{hostile} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_native_entries_are_refused_before_allocating_them() {
+        assert!(validate_native_entry_size(MAX_NATIVE_ENTRY_BYTES).is_ok());
+        assert!(validate_native_entry_size(MAX_NATIVE_ENTRY_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn native_archive_total_size_is_bounded() {
+        assert!(validate_native_archive_size(0, MAX_NATIVE_ARCHIVE_BYTES).is_ok());
+        assert!(validate_native_archive_size(MAX_NATIVE_ARCHIVE_BYTES, 1).is_err());
     }
 
     #[test]

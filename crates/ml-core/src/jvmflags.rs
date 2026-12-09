@@ -24,11 +24,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum FlagsProfile {
-    /// Exactly what the version of the game prescribes.
+    /// Use the version's flags until compatible measurements exist.
     #[default]
+    Auto,
+    /// Exactly what the version of the game prescribes.
     Default,
     /// What the version prescribes, corrected by the measurement that
-    /// was made on this machine.
+    /// was made on this machine. The hardware gate in
+    /// `adjustment_for_hardware` makes this a no-op on other machines.
     Measured,
 }
 
@@ -37,6 +40,7 @@ impl FlagsProfile {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::Default => "default",
             Self::Measured => "measured",
         }
@@ -46,6 +50,7 @@ impl FlagsProfile {
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         match name {
+            "auto" => Self::Auto,
             "measured" => Self::Measured,
             _ => Self::Default,
         }
@@ -108,6 +113,12 @@ pub const ALWAYS_PRETOUCH_OFF_MEASURED_MS: i64 = 246;
 #[must_use]
 pub fn decisions(profile: FlagsProfile) -> Vec<FlagDecision> {
     match profile {
+        FlagsProfile::Auto => vec![FlagDecision {
+            flag: ALWAYS_PRETOUCH.to_string(),
+            applied: true,
+            effect_ms: ALWAYS_PRETOUCH_MEASURED_MS - ALWAYS_PRETOUCH_OFF_MEASURED_MS,
+            reason: "Автовыбор: измеренный вариант появится после достаточного числа сравнительных запусков".into(),
+        }],
         FlagsProfile::Default => vec![FlagDecision {
             flag: ALWAYS_PRETOUCH.to_string(),
             applied: true,
@@ -119,8 +130,9 @@ pub fn decisions(profile: FlagsProfile) -> Vec<FlagDecision> {
             flag: ALWAYS_PRETOUCH.to_string(),
             applied: false,
             effect_ms: ALWAYS_PRETOUCH_OFF_MEASURED_MS - ALWAYS_PRETOUCH_MEASURED_MS,
-            reason: "Замер на этой машине: без этого флага виртуальная машина стартует быстрее"
-                .into(),
+            reason:
+                "Замер тестового компьютера для Minecraft 26.3: без флага JVM стартовала быстрее"
+                    .into(),
         }],
     }
 }
@@ -133,6 +145,7 @@ pub fn decisions(profile: FlagsProfile) -> Vec<FlagDecision> {
 #[must_use]
 pub fn every_profile() -> Vec<(FlagsProfile, Vec<FlagDecision>)> {
     vec![
+        (FlagsProfile::Auto, decisions(FlagsProfile::Auto)),
         (FlagsProfile::Default, decisions(FlagsProfile::Default)),
         (FlagsProfile::Measured, decisions(FlagsProfile::Measured)),
     ]
@@ -230,8 +243,43 @@ pub fn collectors() -> Vec<CollectorMeasurement> {
 #[must_use]
 pub fn adjustment(profile: FlagsProfile) -> Vec<String> {
     match profile {
-        FlagsProfile::Default => Vec::new(),
+        FlagsProfile::Auto | FlagsProfile::Default => Vec::new(),
         FlagsProfile::Measured => vec!["-XX:-AlwaysPreTouch".to_string()],
+    }
+}
+
+/// Apply a measured adjustment only to the exact Minecraft release it was
+/// measured against. Other versions keep the arguments from their manifest.
+#[must_use]
+pub fn adjustment_for_version(profile: FlagsProfile, game_version: &str) -> Vec<String> {
+    if game_version == "26.3" {
+        adjustment(profile)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Apply the measured adjustment only to the operating system, processor,
+/// and game release used by the recorded measurement.
+#[must_use]
+pub fn adjustment_for_hardware(
+    profile: FlagsProfile,
+    game_version: &str,
+    os: &str,
+    cpu_model: Option<&str>,
+    java_component: Option<&str>,
+    java_major: u32,
+) -> Vec<String> {
+    let matches_test_cpu = cpu_model.is_some_and(|model| {
+        model
+            .trim()
+            .eq_ignore_ascii_case("AMD Ryzen 5 PRO 4650G with Radeon Graphics")
+    });
+    let matches_test_java = java_component == Some("java-runtime-epsilon") && java_major == 25;
+    if os.eq_ignore_ascii_case("windows") && matches_test_cpu && matches_test_java {
+        adjustment_for_version(profile, game_version)
+    } else {
+        Vec::new()
     }
 }
 
@@ -241,11 +289,23 @@ mod tests {
 
     #[test]
     fn the_profile_is_read_from_its_name() {
+        assert_eq!(FlagsProfile::from_name("auto"), FlagsProfile::Auto);
         assert_eq!(FlagsProfile::from_name("measured"), FlagsProfile::Measured);
         assert_eq!(FlagsProfile::from_name("default"), FlagsProfile::Default);
         // A name that is not known is the profile of the version: the
         // launcher does not argue with the version because of a typo.
         assert_eq!(FlagsProfile::from_name("nonsense"), FlagsProfile::Default);
+    }
+
+    #[test]
+    fn automatic_profile_is_the_settings_default_and_adds_no_unmeasured_flags() {
+        assert_eq!(FlagsProfile::default(), FlagsProfile::Auto);
+        assert_eq!(adjustment(FlagsProfile::Auto), Vec::<String>::new());
+        assert!(
+            every_profile()
+                .iter()
+                .any(|(profile, _)| *profile == FlagsProfile::Auto)
+        );
     }
 
     #[test]
@@ -269,6 +329,93 @@ mod tests {
         assert_eq!(
             adjustment(FlagsProfile::Measured),
             vec!["-XX:-AlwaysPreTouch".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_measured_flag_is_not_carried_to_an_unmeasured_minecraft_version() {
+        assert_eq!(
+            adjustment_for_version(FlagsProfile::Measured, "26.3"),
+            vec!["-XX:-AlwaysPreTouch".to_string()]
+        );
+        assert_eq!(
+            adjustment_for_version(FlagsProfile::Measured, "1.21.1"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            adjustment_for_version(FlagsProfile::Default, "26.3"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn measured_flag_is_limited_to_the_tested_windows_cpu_and_game_version() {
+        let cpu = "AMD Ryzen 5 PRO 4650G with Radeon Graphics";
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "windows",
+                Some(cpu),
+                Some("java-runtime-epsilon"),
+                25,
+            ),
+            vec!["-XX:-AlwaysPreTouch".to_string()]
+        );
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "windows",
+                Some("AMD Ryzen 7 5800X"),
+                Some("java-runtime-epsilon"),
+                25,
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "linux",
+                Some(cpu),
+                Some("java-runtime-epsilon"),
+                25,
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "windows",
+                None,
+                Some("java-runtime-epsilon"),
+                25,
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "windows",
+                Some(cpu),
+                Some("java-runtime-gamma"),
+                25,
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            adjustment_for_hardware(
+                FlagsProfile::Measured,
+                "26.3",
+                "windows",
+                Some(cpu),
+                Some("java-runtime-epsilon"),
+                26,
+            ),
+            Vec::<String>::new()
         );
     }
 

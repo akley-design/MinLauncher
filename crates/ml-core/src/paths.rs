@@ -239,9 +239,21 @@ impl AppPaths {
     /// it derives from the `user.home` of the JVM. This is the directory
     /// it used to download its own resources to, and the only one it
     /// reads them from.
+    ///
+    /// A machine without a home directory is not refused — the game of
+    /// that age is started all the same — but the relative path that
+    /// would come out of it is said in the log, so that a launch of an
+    /// old version that cannot find its sound files can be explained.
     #[must_use]
     pub fn vanilla_resources_dir(&self) -> PathBuf {
-        self.home_dir.join(".minecraft").join("resources")
+        let directory = self.home_dir.join(".minecraft").join("resources");
+        if self.home_dir.as_os_str().is_empty() {
+            tracing::warn!(
+                "the home directory is unknown; the resources of the game read `{}` relative to the working directory",
+                directory.display()
+            );
+        }
+        directory
     }
 
     /// Path of one file inside a Java runtime.

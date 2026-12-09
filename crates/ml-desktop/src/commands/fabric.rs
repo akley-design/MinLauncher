@@ -15,8 +15,10 @@
 //! does not support is a normal thing, not an error: the game is started
 //! without the loader, and the game is a little slower.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use ml_core::{AppPaths, Error, Result};
@@ -31,6 +33,40 @@ pub const MOD_SETTINGS_FILE: &str = "minlaucher-optimisations.json";
 
 /// The name of the jar of the mod of the launcher.
 pub const MOD_JAR_NAME: &str = "minlaucher-optimisations.jar";
+
+static LOADER_WARMUPS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+/// An in-flight background preparation of one loader cache.
+pub struct LoaderWarmupGuard {
+    key: PathBuf,
+}
+
+impl Drop for LoaderWarmupGuard {
+    fn drop(&mut self) {
+        if let Some(warmups) = LOADER_WARMUPS.get() {
+            let mut warmups = warmups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            warmups.remove(&self.key);
+        }
+    }
+}
+
+/// Claim background preparation for a loader, suppressing duplicate downloads.
+#[must_use]
+pub fn claim_loader_warmup(paths: &AppPaths, minecraft_version: &str) -> Option<LoaderWarmupGuard> {
+    let key = paths.cache_dir.join("loader").join(format!(
+        "{}.warmup",
+        ml_core::paths::sanitize_component(minecraft_version)
+    ));
+    let warmups = LOADER_WARMUPS.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut warmups = warmups
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    warmups
+        .insert(key.clone())
+        .then(|| LoaderWarmupGuard { key })
+}
 
 /// How long an answer of the network is kept on the disk.
 ///
@@ -333,6 +369,34 @@ pub async fn loader_version_for<F: Fetcher + ?Sized>(
     Ok(resolve_loader_version(&list, requested))
 }
 
+/// Find a loader in the fresh local cache without contacting its server.
+///
+/// The outer `Option` says whether the cache has an answer. The inner one
+/// says whether the loader publishes a release for this game version.
+/// Launching a game must not wait for an optional loader's network request.
+pub fn cached_loader_version(
+    cache: &LoaderCache,
+    minecraft_version: &str,
+    requested: &str,
+) -> Result<Option<Option<String>>> {
+    let name = LoaderCache::list_name(minecraft_version);
+    if let Some(bytes) = cache.read(&name) {
+        return match FabricLoaderList::parse(&bytes) {
+            Ok(list) => Ok(Some(resolve_loader_version(&list, requested))),
+            Err(error) => {
+                tracing::warn!("the cached list of the loaders is broken: {error}");
+                Ok(None)
+            }
+        };
+    }
+
+    if cache.says_no_loader(minecraft_version) {
+        return Ok(Some(None));
+    }
+
+    Ok(None)
+}
+
 /// The version of the loader out of the list of the loaders.
 ///
 /// An empty request means the newest loader the project marks as stable,
@@ -382,6 +446,61 @@ pub async fn profile<F: Fetcher + ?Sized>(
     }
 
     FabricProfile::parse(&bytes)
+}
+
+/// Read a fresh loader profile from disk without contacting its server.
+pub fn cached_profile(
+    cache: &LoaderCache,
+    minecraft_version: &str,
+    loader_version: &str,
+) -> Result<Option<FabricProfile>> {
+    let name = LoaderCache::profile_name(minecraft_version, loader_version);
+    let Some(bytes) = cache.read(&name) else {
+        return Ok(None);
+    };
+
+    match FabricProfile::parse(&bytes) {
+        Ok(profile) => Ok(Some(profile)),
+        Err(error) => {
+            tracing::warn!("the cached profile of the loader is broken: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Whether every library of a loader profile is already on disk.
+#[must_use]
+pub fn libraries_are_cached(
+    paths: &AppPaths,
+    platform: ml_core::Platform,
+    profile: &FabricProfile,
+) -> bool {
+    let layout = InstallLayout::new(paths.clone(), platform);
+    profile
+        .downloads()
+        .into_iter()
+        .all(|(relative, _, _)| layout.library_path(&relative).is_file())
+}
+
+/// Prepare the optional loader files in the background for a later launch.
+///
+/// This may contact the network and download libraries. Callers must keep
+/// this work off the path that waits for the game process to start.
+pub async fn warm_loader_cache(
+    paths: &AppPaths,
+    platform: ml_core::Platform,
+    minecraft_version: &str,
+    requested: &str,
+) -> Result<()> {
+    let cache = LoaderCache::new(paths);
+    let fetcher = NetworkFetcher::default();
+    let Some(loader_version) =
+        loader_version_for(&fetcher, &cache, minecraft_version, requested).await?
+    else {
+        return Ok(());
+    };
+    let profile = profile(&fetcher, &cache, minecraft_version, &loader_version).await?;
+    download_libraries(paths, platform, &profile).await
 }
 
 /// Download the libraries of the loader into the library store.
@@ -563,6 +682,17 @@ mod tests {
         (dir, LoaderCache::new(&paths))
     }
 
+    #[test]
+    fn only_one_background_warmup_runs_for_a_version_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
+
+        let first = claim_loader_warmup(&paths, "1.21.4").unwrap();
+        assert!(claim_loader_warmup(&paths, "1.21.4").is_none());
+        drop(first);
+        assert!(claim_loader_warmup(&paths, "1.21.4").is_some());
+    }
+
     #[tokio::test]
     async fn the_second_launch_of_a_version_does_not_ask_the_network() {
         let (_dir, cache) = cache_in_a_temporary_directory();
@@ -592,6 +722,40 @@ mod tests {
         assert_eq!(version.as_deref(), Some("0.19.5"));
         let loaded = profile(&offline, &cache, "1.21.4", "0.19.5").await.unwrap();
         assert_eq!(loaded.id, "fabric-loader-0.19.5-1.21.4");
+    }
+
+    #[test]
+    fn a_cold_launch_reads_only_prepared_loader_files() {
+        let (dir, cache) = cache_in_a_temporary_directory();
+        let paths = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
+
+        assert_eq!(cached_loader_version(&cache, "1.21.4", "").unwrap(), None);
+
+        cache
+            .write(&LoaderCache::list_name("1.21.4"), LIST.as_bytes())
+            .unwrap();
+        assert_eq!(
+            cached_loader_version(&cache, "1.21.4", "").unwrap(),
+            Some(Some("0.19.5".to_string()))
+        );
+        assert!(
+            cached_profile(&cache, "1.21.4", "0.19.5")
+                .unwrap()
+                .is_none()
+        );
+
+        cache
+            .write(
+                &LoaderCache::profile_name("1.21.4", "0.19.5"),
+                PROFILE.as_bytes(),
+            )
+            .unwrap();
+        let profile = cached_profile(&cache, "1.21.4", "0.19.5").unwrap().unwrap();
+        assert!(libraries_are_cached(
+            &paths,
+            ml_core::Platform::current(),
+            &profile
+        ));
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1-beta"
+version = "0.4.0-beta"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -20,11 +20,11 @@ description = "Fast Minecraft launcher with an optimized Rust core and an optimi
 
 [workspace.dependencies]
 # --- internal ---
-ml-core = { path = "crates/ml-core", version = "0.1.1-beta" }
-ml-storage = { path = "crates/ml-storage", version = "0.1.1-beta" }
-ml-minecraft = { path = "crates/ml-minecraft", version = "0.1.1-beta" }
-ml-launch = { path = "crates/ml-launch", version = "0.1.1-beta" }
-ml-bench = { path = "crates/ml-bench", version = "0.1.1-beta" }
+ml-core = { path = "crates/ml-core", version = "0.4.0-beta" }
+ml-storage = { path = "crates/ml-storage", version = "0.4.0-beta" }
+ml-minecraft = { path = "crates/ml-minecraft", version = "0.4.0-beta" }
+ml-launch = { path = "crates/ml-launch", version = "0.4.0-beta" }
+ml-bench = { path = "crates/ml-bench", version = "0.4.0-beta" }
 
 # --- errors & logging ---
 thiserror = "2.0.21"
@@ -38,6 +38,7 @@ tokio = { version = "1.53.3", features = [
     "macros",
     "fs",
     "io-util",
+    "net",
     "process",
     "sync",
     "time",
@@ -58,6 +59,7 @@ hex = "0.4"
 aes-gcm = "0.10.3"
 getrandom = "0.4.3"
 pbkdf2 = "0.13.0"
+base64 = "0.22.1"
 
 # --- storage ---
 rusqlite = { version = "0.40.2", features = [
@@ -92,7 +94,7 @@ criterion = "0.8.2"
 tauri = { version = "2.12.4", features = ["tray-icon", "protocol-asset"] }
 tauri-build = "2.7.3"
 # Used by the build script of `ml-desktop` to embed the Windows manifest
-# into every target of the crate — see the comment in
+# into every target of the crate вЂ” see the comment in
 # `crates/ml-desktop/build.rs`.
 embed-resource = "3.0.12"
 tauri-plugin-store = "2.5.0"
@@ -106,7 +108,9 @@ tauri-plugin-deep-link = "2.4.0"
 keyring = { version = "4.2.0", default-features = false, features = ["v1", "windows-native-keyring-store"] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny` rather than `forbid`: the one FFI caller (the DPAPI wrapper in
+# `ml-storage::secrets`) opts out locally, with a justification at the site.
+unsafe_code = "deny"
 missing_docs = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 

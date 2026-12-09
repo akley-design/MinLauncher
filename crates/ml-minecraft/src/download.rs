@@ -370,6 +370,22 @@ impl Downloader {
     }
 }
 
+/// Whether a failure is worth another attempt.
+///
+/// A file that is not there (a 404 or a 403) and a payload whose hash
+/// does not match will not change their minds: the remaining attempts
+/// would only spend the backoff of the queue on the same answer. A
+/// server error, a timeout and a transport failure are retried.
+fn is_retryable(error: &Error) -> bool {
+    match error {
+        Error::ChecksumMismatch { .. } => false,
+        // 408 is a timeout, 429 asks to come back later; the rest of the
+        // 4xx family is the server refusing, not the network failing.
+        Error::HttpStatus { status, .. } => *status >= 500 || *status == 408 || *status == 429,
+        _ => true,
+    }
+}
+
 /// Download one file, retrying with an exponential backoff.
 ///
 /// # Errors
@@ -397,6 +413,9 @@ async fn download_with_retry(
                     attempt,
                     "download failed: {error}"
                 );
+                if !is_retryable(&error) {
+                    return Err(error);
+                }
                 last_error = Some(error);
                 if attempt < attempts {
                     tokio::time::sleep(backoff * 2u32.pow(attempt - 1)).await;
@@ -486,7 +505,8 @@ async fn download_once(http: &reqwest::Client, task: &DownloadTask) -> Result<Do
     // The server continued the file, so what is on the disk is kept and
     // the payload is written behind it. A server that ignored the range
     // sends the whole file, and what is on the disk has to go.
-    let (file, mut hasher) = if response.status() == StatusCode::PARTIAL_CONTENT {
+    let resumed = response.status() == StatusCode::PARTIAL_CONTENT;
+    let (file, mut hasher) = if resumed {
         resume_file(&partial).await?
     } else {
         (
@@ -513,17 +533,8 @@ async fn download_once(http: &reqwest::Client, task: &DownloadTask) -> Result<Do
     file.flush().await.map_err(|e| Error::io(&partial, e))?;
     drop(file);
 
-    if let Some(expected) = &task.sha1 {
-        let actual = hex::encode(hasher.finalize());
-        if !actual.eq_ignore_ascii_case(expected) {
-            let _ = std::fs::remove_file(&partial);
-            return Err(Error::ChecksumMismatch {
-                path: task.target.clone(),
-                expected: expected.clone(),
-                actual,
-            });
-        }
-    }
+    let total = if resumed { offset + bytes } else { bytes };
+    verify_payload(task, &partial, hasher, total)?;
 
     tokio::fs::rename(&partial, &task.target)
         .await
@@ -536,6 +547,48 @@ async fn download_once(http: &reqwest::Client, task: &DownloadTask) -> Result<Do
         skipped: false,
         attempts: 1,
     })
+}
+
+/// The checks a finished payload must pass before it is renamed into
+/// place: the hash, when the manifest names one, and the size, when the
+/// task names one.
+///
+/// A rejected payload never stays behind — the partial file is removed —
+/// and it is never installed: an interrupted download must not look like
+/// a finished one.
+///
+/// # Errors
+/// Fails with [`Error::ChecksumMismatch`] or [`Error::Network`].
+fn verify_payload(task: &DownloadTask, partial: &Path, hasher: Sha1, total: u64) -> Result<()> {
+    if let Some(expected) = &task.sha1 {
+        let actual = hex::encode(hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            let _ = std::fs::remove_file(partial);
+            return Err(Error::ChecksumMismatch {
+                path: task.target.clone(),
+                expected: expected.clone(),
+                actual,
+            });
+        }
+    }
+
+    // A payload without a checksum — the jars of the loader name none —
+    // is still checked against the size the task was given: a truncated
+    // transfer must not be renamed into place and silently served.
+    if let Some(expected) = task.size
+        && total != expected.cast_unsigned()
+    {
+        let _ = std::fs::remove_file(partial);
+        return Err(Error::network(
+            &task.url,
+            format!(
+                "the payload is {total} bytes, the manifest says {}",
+                expected.cast_unsigned()
+            ),
+        ));
+    }
+
+    Ok(())
 }
 
 /// The size of the partial file, or zero when there is none.
@@ -1083,5 +1136,54 @@ mod tests {
             "{requests:?}"
         );
         assert!(header(&requests[1], "range").is_none(), "{requests:?}");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_payload_without_a_checksum_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("payload.bin");
+        let payload = sample_payload();
+
+        // The loader and its intermediary jars name no hash, only a size.
+        // The task asks for one byte more than the server sends: a
+        // truncated payload must not be renamed into place and served.
+        let server = FakeServer::start(payload, true);
+        let expected = i64::try_from(sample_payload().len()).unwrap() + 1;
+        let task = DownloadTask::new(server.url.clone(), &target, None).with_size(Some(expected));
+        let downloader = Downloader::with_settings(1, 1, Duration::ZERO).unwrap();
+
+        let result = downloader.download_all(vec![task]).await.unwrap();
+
+        assert_eq!(result.failed.len(), 1, "{result:?}");
+        assert!(
+            !target.exists(),
+            "a truncated payload must not end up installed"
+        );
+    }
+
+    #[test]
+    fn a_dead_url_is_not_retried_but_a_busy_server_is() {
+        let url = "https://example.invalid/payload".to_string();
+        let refused = |status: u16| Error::HttpStatus {
+            url: url.clone(),
+            status,
+        };
+        let mismatch = Error::ChecksumMismatch {
+            path: "/tmp/payload".into(),
+            expected: "a".into(),
+            actual: "b".into(),
+        };
+
+        assert!(!is_retryable(&refused(404)), "a missing file stays missing");
+        assert!(!is_retryable(&refused(403)), "a refusal stays a refusal");
+        assert!(
+            !is_retryable(&mismatch),
+            "a wrong payload stays wrong under the same URL"
+        );
+        assert!(
+            is_retryable(&refused(429)),
+            "a busy server asks to come back"
+        );
+        assert!(is_retryable(&refused(502)), "a server error may pass");
     }
 }

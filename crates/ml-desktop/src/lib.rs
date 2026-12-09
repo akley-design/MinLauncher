@@ -25,7 +25,9 @@
 //! [`error::IpcError`]: a stable code, a message for the user and the
 //! cause. The frontend switches on the code and shows the message.
 
-#![forbid(unsafe_code)]
+// Unsafe calls are denied crate-wide; narrowly scoped Windows process
+// inspection lives in audited helpers with local safety comments.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod commands;
@@ -90,6 +92,9 @@ pub fn run() {
 
             let shared: SharedState = Arc::new(state);
 
+            #[cfg(windows)]
+            commands::minboost::prefetch_gpu_adapters();
+
             // The log of the launcher is written only when it is asked
             // for, and it is asked for before anything else happens.
             install_log(&shared.paths());
@@ -104,6 +109,7 @@ pub fn run() {
             }
 
             handle.manage(Arc::clone(&shared));
+            handle.manage(commands::updater::UpdateDownloadCache::default());
 
             build_tray(handle)?;
 
@@ -111,9 +117,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::versions::list_versions,
+            commands::versions::list_home_versions,
+            commands::home::home_bootstrap,
             commands::versions::read_manifest,
             commands::versions::refresh_manifest,
             commands::versions::install_version,
+            commands::repair::check_instance_files,
+            commands::repair::repair_instance_files,
             commands::runtimes::list_runtimes,
             commands::runtimes::install_runtime,
             commands::downloads::list_downloads,
@@ -142,7 +152,22 @@ pub fn run() {
             commands::instances::import_forge_instance,
             commands::modloaders::list_modloader_versions,
             commands::modloaders::create_modloader_instance,
+            commands::minboost::recommend_instance_heap,
+            commands::minboost::recommend_instance_flags,
+            commands::minboost::set_instance_heap_limit,
             commands::instances::install_performance_mods,
+            commands::fabric_perf::install_fabric_performance_mod,
+            commands::modrinth::search_modrinth_projects,
+            commands::modrinth::list_modrinth_project_versions,
+            commands::modrinth::preview_modrinth_install,
+            commands::modrinth::install_modrinth_version,
+            commands::mods::list_instance_mods,
+            commands::mods::set_instance_mod_enabled,
+            commands::mods::remove_instance_mod,
+            commands::mods::install_optifine,
+            commands::mods::download_optifine,
+            commands::snapshots::list_instance_snapshots,
+            commands::snapshots::restore_instance_snapshot,
             commands::instances::remove_instance,
             commands::launch::launch_game,
             commands::launch::stop_game,
@@ -151,10 +176,32 @@ pub fn run() {
             commands::settings::read_directories,
             commands::settings::pick_install_directory,
             commands::settings::rescan_versions,
+            commands::servers::list_servers,
+            commands::servers::add_server,
+            commands::servers::remove_server,
+            commands::servers::set_server_favorite,
+            commands::servers::ping_server,
+            commands::servers::version_supports_quick_play,
+            commands::skin::save_instance_skin,
+            commands::skin::read_instance_skin,
+            commands::skin::clear_instance_skin,
+            commands::skin::instance_skin_supported,
+            commands::console::read_instance_log,
+            commands::system::system_status,
             commands::updater::check_for_update,
+            commands::updater::download_update,
             commands::updater::install_update,
             commands::benchmarks::latest_benchmarks,
             commands::benchmarks::list_benchmarks,
+            commands::benchmarks::list_benchmark_runs,
+            commands::benchmarks::latest_benchmark_campaign,
+            commands::benchmarks::list_benchmark_campaign_runs,
+            commands::benchmarks::create_benchmark_campaign,
+            commands::benchmarks::cancel_benchmark_campaign,
+            commands::benchmarks::review_benchmark_campaign_run,
+            commands::benchmarks::start_benchmark_measurement,
+            commands::benchmarks::cancel_benchmark_measurement,
+            commands::benchmarks::benchmark_status,
             commands::benchmarks::compare_in_game,
             commands::benchmarks::import_tlauncher_baseline,
         ])

@@ -85,6 +85,10 @@ impl Database {
     fn build(manager: SqliteConnectionManager, path: Option<PathBuf>) -> Result<Self> {
         let pool = Pool::builder()
             .max_size(8)
+            // r2d2 opens `min_idle` connections eagerly, each with its
+            // own PRAGMAs. Start with one instead of eight: the rest are
+            // opened on demand when the work actually needs them.
+            .min_idle(Some(1))
             .connection_timeout(std::time::Duration::from_secs(10))
             .build(manager)
             .map_err(|e| Error::Storage(format!("cannot create connection pool: {e}")))?;

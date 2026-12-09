@@ -195,6 +195,7 @@ mod tests {
         AgentReport {
             agent_started_at_nanos: 1,
             uptime_nanos: 2,
+            first_frame_after_jvm_ms: None,
             frames: 119,
             average_fps: 60.67,
             average_frametime_ms: 16.48,
@@ -206,6 +207,7 @@ mod tests {
             frames_counted: true,
             notes: Vec::new(),
             failures: Vec::new(),
+            benchmark_window: None,
         }
     }
 
@@ -214,7 +216,8 @@ mod tests {
         let measurements = measurements_of(&report()).expect("there are no measurements");
 
         assert!((measurements.fps - 60.67).abs() < 1e-6);
-        assert!((measurements.frametime_ms - 17.87).abs() < 1e-6);
+        // M6 is the 99th percentile of the frame time, not the 1% low.
+        assert!((measurements.frametime_ms - 17.85).abs() < 1e-6);
         assert!((measurements.heap_mib - 512.5).abs() < 1e-9);
     }
 

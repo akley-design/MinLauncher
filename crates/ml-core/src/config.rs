@@ -132,6 +132,50 @@ pub fn is_collector_flag(argument: &str) -> bool {
     )
 }
 
+/// Whether one free-text JVM argument is safe to pass to the game.
+///
+/// A compromised frontend (stored XSS) can call `write_settings` and then
+/// `launch_game`. Without a filter that is remote code execution:
+/// `-javaagent:Evil.jar` loads attacker code into the game JVM,
+/// `-XX:OnOutOfMemoryError=calc.exe` runs a command when the heap fills.
+/// The filter below is the last line of defence — the launch path skips
+/// anything it rejects and logs why.
+#[must_use]
+pub fn is_safe_extra_jvm_arg(argument: &str) -> bool {
+    if argument.is_empty() || argument.len() > 512 {
+        return false;
+    }
+    if argument.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    let lower = argument.to_ascii_lowercase();
+    // Code-loading and command-execution flags. `starts_with` on the
+    // lowercased form blocks `-JavaAgent:`, `-XX:OnError=` etc. as well.
+    for blocked in [
+        "-javaagent:",
+        "-agentlib:",
+        "-agentpath:",
+        "-xbootclasspath",
+        "-xx:onexception",
+        "-xx:onerror",
+        "-xx:onoutofmemoryerror",
+        "-xx:onexit",
+        "-djava.security.manager",
+    ] {
+        if lower.starts_with(blocked) {
+            return false;
+        }
+    }
+    // Only value-carrying flags reach the JVM; anything else (a bare
+    // `-version`, `-help`, `-jar ...`) could change what gets started.
+    argument.starts_with("-Xmx")
+        || argument.starts_with("-Xms")
+        || argument.starts_with("-Xss")
+        || argument.starts_with("-Xmn")
+        || argument.starts_with("-XX:")
+        || argument.starts_with("-D")
+}
+
 /// The settings of the mods.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -212,6 +256,17 @@ pub enum GamePerformanceProfile {
     MaxFps,
 }
 
+impl GamePerformanceProfile {
+    /// Stable identifier used in local benchmark metadata.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::MaxFps => "max_fps",
+        }
+    }
+}
+
 /// Game-side performance tuning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -224,6 +279,30 @@ impl Default for OptimizationConfig {
     fn default() -> Self {
         Self {
             profile: GamePerformanceProfile::Original,
+        }
+    }
+}
+
+/// The appearance of the launcher.
+///
+/// The palettes are curated, not free colours: every one of them keeps
+/// the contrast of the interface, which a colour picker cannot promise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppearanceConfig {
+    /// `moss`, `clay`, `ice` or `ember`.
+    pub palette: String,
+    /// `comfortable` or `compact`.
+    pub density: String,
+    /// Whether the animations are cut to the shortest possible.
+    pub reduce_motion: bool,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self {
+            palette: "moss".to_string(),
+            density: "comfortable".to_string(),
+            reduce_motion: false,
         }
     }
 }
@@ -265,6 +344,11 @@ pub struct LauncherConfig {
     pub restart: RestartConfig,
     /// Whether to collect anonymous performance samples.
     pub telemetry_enabled: bool,
+    /// Whether anonymous game-usage analytics may be sent to `MinLauncher`.
+    /// `None` means the player has not answered the first-run consent prompt.
+    pub analytics_consent: Option<bool>,
+    /// The palette, density and motion of the interface.
+    pub appearance: AppearanceConfig,
 }
 
 impl Default for LauncherConfig {
@@ -284,6 +368,8 @@ impl Default for LauncherConfig {
             mods: ModConfig::default(),
             restart: RestartConfig::default(),
             telemetry_enabled: false,
+            analytics_consent: None,
+            appearance: AppearanceConfig::default(),
         }
     }
 }
@@ -324,6 +410,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_performance_profiles_have_stable_metadata_names() {
+        assert_eq!(GamePerformanceProfile::Original.as_str(), "original");
+        assert_eq!(GamePerformanceProfile::MaxFps.as_str(), "max_fps");
+    }
+
+    #[test]
     fn defaults_round_trip() {
         let cfg = LauncherConfig::default();
         let json = cfg.to_json().unwrap();
@@ -343,6 +435,21 @@ mod tests {
         let cfg = LauncherConfig::from_json(r#"{"language":"en-US"}"#);
         assert_eq!(cfg.language, "en-US");
         assert_eq!(cfg.downloads.max_concurrent, 16);
+    }
+
+    #[test]
+    fn old_settings_leave_player_analytics_consent_unanswered() {
+        let cfg = LauncherConfig::from_json(r#"{"schema_version":1,"language":"ru-RU"}"#);
+        assert_eq!(cfg.analytics_consent, None);
+        assert!(!cfg.telemetry_enabled);
+    }
+
+    #[test]
+    fn old_settings_get_the_default_appearance() {
+        let cfg = LauncherConfig::from_json(r#"{"schema_version":1,"language":"ru-RU"}"#);
+        assert_eq!(cfg.appearance, AppearanceConfig::default());
+        assert_eq!(cfg.appearance.palette, "moss");
+        assert!(!cfg.appearance.reduce_motion);
     }
 
     #[test]
@@ -403,5 +510,33 @@ mod tests {
         assert!(is_collector_flag("-XX:+UseG1GC"));
         assert!(!is_collector_flag("-XX:+UseStringDeduplication"));
         assert!(!is_collector_flag("-Xmx4G"));
+    }
+
+    #[test]
+    fn dangerous_jvm_flags_are_rejected() {
+        // A1: simulated XSS writes settings, launch must not honour these.
+        for hostile in [
+            "-javaagent:/tmp/evil.jar",
+            "-JAVAAGENT:/tmp/evil.jar",
+            "-agentlib:jdwp=transport=dt_socket,server=y",
+            "-agentpath:/tmp/evil.so",
+            "-Xbootclasspath/a:/tmp/evil.jar",
+            "-XX:OnOutOfMemoryError=calc.exe",
+            "-XX:OnError=calc.exe",
+            "-jar",
+            "--version",
+            "",
+        ] {
+            assert!(!is_safe_extra_jvm_arg(hostile), "{hostile} was accepted");
+        }
+        for safe in [
+            "-Xmx4G",
+            "-Xms1G",
+            "-XX:+UseG1GC",
+            "-XX:+UseStringDeduplication",
+            "-Dfile.encoding=UTF-8",
+        ] {
+            assert!(is_safe_extra_jvm_arg(safe), "{safe} was rejected");
+        }
     }
 }

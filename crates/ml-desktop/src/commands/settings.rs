@@ -150,6 +150,13 @@ pub async fn write_settings(
     config: LauncherConfig,
     state: State<'_, SharedState>,
 ) -> IpcResult<SettingsView> {
+    // The settings arrive from the webview. Reject hostile values here,
+    // before they reach the registry, the filesystem or the JVM command
+    // line: a compromised frontend must not turn `write_settings` into
+    // persistence for the next `launch_game`.
+    if let Err(reason) = validate_config(&config) {
+        return Err(IpcError::invalid(reason));
+    }
     let previous = state.storage().load_settings().unwrap_or_default();
     let requested = config.install_dir.trim();
     let changed = !same_directory(requested, previous.install_dir.trim());
@@ -240,6 +247,58 @@ pub async fn write_settings(
     drop(switch_guard);
 
     read_settings(state)
+}
+
+/// Whether a heap size from the settings is shaped like one.
+///
+/// The value is appended to `-Xmx`/`-Xms` verbatim, so it must be digits
+/// plus a unit — never flags, spaces or shell metacharacters.
+fn is_heap_size(value: &str) -> bool {
+    if value.is_empty() || value.len() > 16 {
+        return false;
+    }
+    let (digits, unit) = value.split_at(value.len() - 1);
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && matches!(unit, "m" | "M" | "g" | "G")
+        && digits
+            .parse::<u64>()
+            .is_ok_and(|size| size > 0 && size <= 65536)
+}
+
+/// Whether the settings from the frontend are safe to persist.
+///
+/// This is the trust boundary between the webview and the machine: heap
+/// sizes become JVM flags, `extra_args` reaches the game command line,
+/// and `mod_jar` names code the loader will run.
+fn validate_config(config: &LauncherConfig) -> Result<(), String> {
+    for heap in [&config.jvm.max_heap, &config.jvm.min_heap] {
+        if !heap.is_empty() && !is_heap_size(heap) {
+            return Err("the heap size must be digits plus M or G, e.g. 4G".into());
+        }
+    }
+    for argument in &config.jvm.extra_args {
+        if !ml_core::is_safe_extra_jvm_arg(argument) {
+            return Err(format!("the JVM argument is not allowed: {argument}"));
+        }
+    }
+    if config.jvm.extra_args.len() > 64 {
+        return Err("too many extra JVM arguments".into());
+    }
+    if !config.mods.mod_jar.is_empty() {
+        if config.mods.mod_jar.len() > 1024
+            || !config.mods.mod_jar.to_ascii_lowercase().ends_with(".jar")
+        {
+            return Err("the custom mod jar must be a .jar file".into());
+        }
+        if config.mods.mod_jar.bytes().any(|b| b == 0) {
+            return Err("the custom mod jar path is invalid".into());
+        }
+    }
+    if config.install_dir.len() > 1024 || config.install_dir.bytes().any(|b| b == 0) {
+        return Err("the installation directory is invalid".into());
+    }
+    Ok(())
 }
 
 /// Whether two strings name the same directory.
@@ -415,6 +474,27 @@ mod tests {
     }
 
     #[test]
+    fn hostile_settings_are_rejected() {
+        // Simulated compromised frontend persisting for the next launch.
+        let mut config = LauncherConfig::default();
+        assert!(validate_config(&config).is_ok());
+
+        config.jvm.extra_args = vec!["-javaagent:/tmp/evil.jar".into()];
+        assert!(validate_config(&config).is_err());
+
+        config.jvm.extra_args = Vec::new();
+        config.jvm.max_heap = "-Xmx4G -Dfoo".into();
+        assert!(validate_config(&config).is_err());
+
+        config.jvm.max_heap = "4G".into();
+        config.mods.mod_jar = "C:\\evil.exe".into();
+        assert!(validate_config(&config).is_err());
+
+        config.mods.mod_jar = String::new();
+        assert!(validate_config(&config).is_ok());
+    }
+
+    #[test]
     fn the_directories_show_the_chosen_layout() {
         let dir = tempfile::tempdir().unwrap();
         let base = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
@@ -444,12 +524,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path().join("data"), dir.path().join("cache"));
         let platform = Platform::new(OsName::Windows, OsArch::X86_64);
-        let state = crate::state::AppState::new(paths.clone(), platform).unwrap();
+        // The state is created for its side effects: the directories and
+        // the storage have to come up from exactly these paths.
+        let _state = crate::state::AppState::new(paths.clone(), platform).unwrap();
 
         assert_eq!(
             paths.data_dir.to_string_lossy().into_owned(),
             dir.path().join("data").to_string_lossy().into_owned()
         );
-        let _ = state;
     }
 }

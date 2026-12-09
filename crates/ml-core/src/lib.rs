@@ -25,7 +25,7 @@ pub mod version;
 pub use account::{Account, AccountSecrets, AccountType, offline_uuid};
 pub use config::{
     DownloadConfig, GamePerformanceProfile, JvmConfig, LauncherConfig, ModConfig,
-    OptimizationConfig, RestartConfig,
+    OptimizationConfig, RestartConfig, is_safe_extra_jvm_arg,
 };
 pub use error::{Error, Result};
 pub use install_root::{
@@ -38,7 +38,9 @@ pub use rules::{
     FeatureSet, OsArch, OsCondition, OsName, OsVersionRange, Platform, Rule, RuleAction,
     RuleOutcome, VersionRange, evaluate, evaluate_with_features,
 };
-pub use version::{JavaRuntime, VersionKind, VersionMeta, comparable, components};
+pub use version::{
+    JavaRuntime, VersionKind, VersionMeta, comparable, components, in_supported_range,
+};
 
 /// Crate version, surfaced to the UI so it can display "About" information
 /// without hard-coding the version in the frontend.
