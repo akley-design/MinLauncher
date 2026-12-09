@@ -3,8 +3,7 @@
 // The installed application must stay within the budget below. For the
 // Tauri installers the installed payload is the application binary
 // itself (the bundle ships no extra resources and WebView2 is a system
-// component), so the gate measures the release exe. A payload zip from
-// the custom Setup is measured by its uncompressed entry sizes ? what
+// component), so the gate measures the release exe. A payload zip is measured by its uncompressed entry sizes ? what
 // installation actually writes to disk.
 //
 // Usage: node scripts/check-size.mjs <file-or-dir>... [--limit-mb N]

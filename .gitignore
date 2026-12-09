@@ -78,10 +78,6 @@ desktop.ini
 *.log
 /logs/
 
-# --- custom setup (generated artifacts, not sources) ---
-setup/native/setup_manifest.h
-setup/native/setup_version.h
-setup/native/app.ico
-setup/native/setup_res.o
+# --- Inno Setup build output ---
 setup/build/
 
