@@ -1026,17 +1026,29 @@ fn resolve_benchmark_flags_profile(
 /// be down, and the jar of the mod may not be built yet. In every one of
 /// those cases the game is started without the loader, and the launcher
 /// says why in its log.
+/// Whether a stored profile already carries its loader, so the launch
+/// must not wrap it again with the on-the-fly Fabric loader.
+///
+/// Two Fabric mechanisms coexist by design: catalog instances are
+/// flattened profiles (library, main class and arguments merged into
+/// one version document — launched as-is), while a plain vanilla
+/// version launched with the launcher's own optimization mod gets the
+/// loader wrapped around it at launch time (`FabricLaunch`). This
+/// predicate is the single boundary between the two.
+fn profile_provides_loader(version_id: &str, main_class: Option<&str>) -> bool {
+    version_id.contains("-forge-")
+        || version_id.contains("-neoforge-")
+        || version_id.starts_with("fabric-loader-")
+        || version_id.starts_with("quilt-loader-")
+        || main_class == Some("cpw.mods.bootstraplauncher.BootstrapLauncher")
+}
+
 fn prepare_loader(
     state: &SharedState,
     request: &mut LaunchRequest,
     version_id: &str,
 ) -> Option<String> {
-    if version_id.contains("-forge-")
-        || version_id.contains("-neoforge-")
-        || version_id.starts_with("fabric-loader-")
-        || request.version.main_class.as_deref()
-            == Some("cpw.mods.bootstraplauncher.BootstrapLauncher")
-    {
+    if profile_provides_loader(version_id, request.version.main_class.as_deref()) {
         tracing::info!("the selected profile already provides its mod loader");
         return None;
     }

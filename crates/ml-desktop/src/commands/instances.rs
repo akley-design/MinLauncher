@@ -106,7 +106,11 @@ pub fn create_instance(
     list_instances(state)
 }
 
-/// Import the local Forge 1.20.1 profile into an isolated `MinLauncher` instance.
+/// Import a local modern Forge profile into an isolated `MinLauncher` instance.
+///
+/// The source installation is read only. The profile of any supported
+/// release (1.7.5–26.3) can be imported; its base game version must
+/// already be installed in `MinLauncher`.
 ///
 /// The source installation is read only. The selected version, libraries,
 /// mods, configuration, resource packs, shaders, options and saves are copied
@@ -512,9 +516,9 @@ fn import_forge_profile_files(
     let mut document: Value = serde_json::from_slice(&raw_json)
         .map_err(|error| format!("the Forge version document is invalid JSON: {error}"))?;
     let (minecraft_version, forge_version) = forge_identity(&document)?;
-    if minecraft_version != "1.20.1" {
+    if !ml_core::in_supported_range(&minecraft_version) {
         return Err(format!(
-            "this import supports Forge 1.20.1; the selected profile targets Minecraft {minecraft_version}"
+            "the selected profile targets Minecraft {minecraft_version}, outside the supported releases 1.7.5-26.3"
         ));
     }
 
@@ -534,7 +538,9 @@ fn import_forge_profile_files(
     let installed_base = paths.version_dir(&minecraft_version);
     let base_json = installed_base.join("version.json");
     if !base_json.is_file() {
-        return Err("install Minecraft 1.20.1 in MinLauncher before importing Forge".into());
+        return Err(format!(
+            "install Minecraft {minecraft_version} in MinLauncher before importing Forge"
+        ));
     }
 
     document["id"] = Value::String(version_id.clone());

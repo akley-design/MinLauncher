@@ -92,10 +92,11 @@ export function InstancesRoute() {
     },
   });
 
+  const [importProfileId, setImportProfileId] = useState("Forge 1.20.1");
   const importForge = useMutation({
     mutationFn: async () => {
-      await installVersion({ version_id: "1.20.1" });
-      return importForgeInstance("Forge 1.20.1", "Forge 1.20.1 · MinLauncher");
+      const profileId = importProfileId.trim() || "Forge 1.20.1";
+      return importForgeInstance(profileId, `${profileId} · MinLauncher`);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.instances() });
@@ -378,11 +379,23 @@ export function InstancesRoute() {
         </section>
 
         <section className="card instances-tools__import">
-          <div className="card__title">Перенести Forge 1.20.1</div>
+          <div className="card__title">Перенести профиль Forge</div>
           <p className="instances-tools__description">
             Создать отдельную копию профиля, модов, настроек и миров. Исходная папка Minecraft
             останется нетронутой. В копию можно поставить проверенный набор Forge‑оптимизаций.
           </p>
+          <div className="field" style={{ flex: 1 }}>
+            <label className="field__label" htmlFor="import-forge-profile">
+              Профиль в исходной установке
+            </label>
+            <input
+              id="import-forge-profile"
+              className="input"
+              autoComplete="off"
+              value={importProfileId}
+              onChange={(event) => setImportProfileId(event.target.value)}
+            />
+          </div>
           <Button
             variant="primary"
             busy={importForge.isPending}
