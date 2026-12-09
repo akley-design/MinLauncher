@@ -19,7 +19,6 @@ import {
   checkInstanceFiles,
   importForgeInstance,
   installPerformanceMods,
-  installVersion,
   listInstances,
   listModloaderVersions,
   listVersions,
@@ -139,8 +138,8 @@ export function InstancesRoute() {
               : entry.legacy_fabric_loader
                 ? [entry.legacy_fabric_loader]
                 : [];
-  const availableModloaderVersions = (modloaderCatalog.data?.versions ?? []).filter((entry) =>
-    loaderBuildsOf(entry).length > 0,
+  const availableModloaderVersions = (modloaderCatalog.data?.versions ?? []).filter(
+    (entry) => loaderBuildsOf(entry).length > 0,
   );
   const selectedModloaderVersion = availableModloaderVersions.some(
     (entry) => entry.minecraft_version === modloaderGameVersion,
@@ -284,11 +283,7 @@ export function InstancesRoute() {
                 onChange={(event) => {
                   setModloader(
                     event.target.value as
-                      | "forge"
-                      | "fabric"
-                      | "neoforge"
-                      | "quilt"
-                      | "legacyfabric",
+                      "forge" | "fabric" | "neoforge" | "quilt" | "legacyfabric",
                   );
                   setModloaderGameVersion("");
                   setModloaderBuild("");
