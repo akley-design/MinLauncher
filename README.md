@@ -293,8 +293,8 @@ path both lines can go away.
 | Site | 28 |
 | Shared visuals | 36 |
 | Supabase functions | 27 |
-| Release scripts | 7 |
-| **Total** | **1097** |
+| Release scripts | 28 |
+| **Total** | **1118** |
 
 The Rust number is what `cargo test --workspace --all-targets` runs — the
 same command the CI runs. The interface number is `npm run test:run`; the
