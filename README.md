@@ -287,14 +287,14 @@ path both lines can go away.
 | Part | Tests |
 |------|-------|
 | Rust | 792 |
-| Java agent | 25 |
-| Java mod | 18 |
+| Java agent | 31 |
+| Java mod | 23 |
 | Interface | 164 |
 | Site | 28 |
 | Shared visuals | 36 |
 | Supabase functions | 27 |
 | Release scripts | 28 |
-| **Total** | **1118** |
+| **Total** | **1129** |
 
 The Rust number is what `cargo test --workspace --all-targets` runs — the
 same command the CI runs. The interface number is `npm run test:run`; the
