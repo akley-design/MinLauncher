@@ -26,6 +26,21 @@ export default defineConfig({
     // would have to be installed on its own.
     minify: "oxc",
     sourcemap: false,
-    chunkSizeWarningLimit: 700,
+    chunkSizeWarningLimit: 300,
+    // Keep the shared libraries in stable vendor chunks so that the entry
+    // bundle does not have to reparse them on every route change.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (/node_modules[/\\](react|react-dom|scheduler|react-is)[/\\]/.test(id))
+            return "vendor-react";
+          if (/node_modules[/\\]@tanstack[/\\]/.test(id)) return "vendor-tanstack";
+          if (/node_modules[/\\]@supabase[/\\]/.test(id)) return "vendor-supabase";
+          if (/node_modules[/\\]three[/\\]/.test(id)) return "vendor-three";
+          return;
+        },
+      },
+    },
   },
 });

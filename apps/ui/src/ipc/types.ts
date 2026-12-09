@@ -64,6 +64,12 @@ export interface Account {
   created_at: string;
 }
 
+/** The single IPC answer the home screen needs before «Играть» is usable. */
+export interface HomeBootstrap {
+  versions: VersionList;
+  selected_account: Account | null;
+}
+
 /** The accounts of the launcher, and which one is selected. */
 export interface AccountList {
   accounts: Account[];
@@ -96,12 +102,21 @@ export interface InstanceList {
   instances: Instance[];
 }
 
-/** Stable Forge/Fabric releases compatible with a Minecraft release. */
+/** Stable Forge/Fabric/NeoForge releases compatible with a Minecraft release. */
 export interface ModloaderVersion {
   minecraft_version: string;
   forge_version: string | null;
+  forge_maven_version: string | null;
+  forge_versions: string[];
   fabric_loader: string | null;
+  fabric_loaders: string[];
   fabric_api_version: string | null;
+  neoforge_version: string | null;
+  neoforge_versions: string[];
+  quilt_loader: string | null;
+  quilt_loaders: string[];
+  legacy_fabric_loader: string | null;
+  legacy_fabric_loaders: string[];
 }
 
 /** The on-demand catalog of compatible modloader profiles. */
@@ -109,11 +124,173 @@ export interface ModloaderCatalog {
   versions: ModloaderVersion[];
 }
 
+/** Heap recommendation derived from repeatable runs of one matching profile. */
+export interface HeapRecommendation {
+  heap_limit_mib: number;
+  median_average_fps: number;
+  median_one_percent_low_fps: number;
+  runs_for_candidate: number;
+  candidates_compared: number;
+}
+
+/** Evidence available for MinBoost's per-instance heap recommendation. */
+export interface MinBoostHeapRecommendation {
+  recommendation: HeapRecommendation | null;
+  compatible_runs: number;
+  heap_candidates: number;
+  required_runs_per_candidate: number;
+  hardware_identity_complete: boolean;
+}
+
+/** Evidence for automatically selecting the measured JVM profile. */
+export interface JvmFlagRecommendation {
+  pairs: number;
+  average_fps_wins: number;
+  one_percent_low_wins: number;
+  median_average_fps_gain_percent: number;
+  median_one_percent_low_gain_percent: number;
+}
+
+export interface MinBoostFlagsRecommendation {
+  recommendation: JvmFlagRecommendation | null;
+  compatible_runs: number;
+  compatible_pairs: number;
+  hardware_identity_complete: boolean;
+}
+
+export type ModrinthProjectType = "mod" | "shader" | "resourcepack";
+
+export interface ModrinthProject {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  icon_url: string | null;
+  project_type: string;
+  downloads: number;
+  categories: string[];
+}
+
+export interface ModrinthSearchPage {
+  hits: ModrinthProject[];
+  offset: number;
+  limit: number;
+  total_hits: number;
+}
+
+export interface ModrinthVersion {
+  id: string;
+  project_id: string;
+  name: string;
+  version_number: string;
+  version_type: string;
+  game_versions: string[];
+  loaders: string[];
+  dependencies: Array<{
+    version_id: string | null;
+    project_id: string | null;
+    file_name: string | null;
+    dependency_type: string;
+  }>;
+  files: Array<{
+    hashes: Record<string, string>;
+    url: string;
+    filename: string;
+    primary: boolean;
+    size: number;
+  }>;
+  date_published: string;
+}
+
+export interface ModrinthInstallResult {
+  instance_id: string;
+  destination: string;
+  installed: string[];
+  already_installed: string[];
+  snapshot: InstanceSnapshot | null;
+}
+
+/** One jar in an instance's `mods` folder, as the jar describes itself. */
+export interface InstalledMod {
+  file_name: string;
+  display_name: string;
+  version: string | null;
+  enabled: boolean;
+  size_bytes: number;
+}
+
+export interface ModrinthInstallPlan {
+  files: ModrinthInstallPlanFile[];
+  optional_dependencies: ModrinthOptionalDependency[];
+  total_bytes: number;
+  fingerprint: string;
+}
+
+export interface ModrinthOptionalDependency {
+  id: string;
+  project_name: string;
+  version_id: string | null;
+  version_number: string | null;
+  available: boolean;
+  required: boolean;
+  unavailable_reason: string | null;
+}
+
+export interface ModrinthInstallPlanFile {
+  project_name: string;
+  version_id: string;
+  version_number: string;
+  filename: string;
+  size: number;
+  sha512: string;
+  required_dependency: boolean;
+  optional_dependency: boolean;
+  prerelease: boolean;
+}
+
+export interface InstanceSnapshot {
+  id: string;
+  instance_id: string;
+  created_at: string;
+  files: number;
+  size_bytes: number;
+}
+
+/** The result of installing the pinned Fabric 26.3 performance mod. */
+export interface FabricPerformanceModInstall {
+  instance_id: string;
+  filename: string;
+  installed: boolean;
+  already_present: boolean;
+  snapshot_id: string;
+}
+
 /** The result of installing the pinned Forge 1.20.1 performance mods. */
 export interface PerformanceModInstall {
   instance_id: string;
   installed: string[];
   already_present: string[];
+}
+
+export interface RepairIssue {
+  file_name: string;
+  kind: string;
+  expected_size: number | null;
+}
+
+export interface RepairCheck {
+  instance_id: string;
+  instance_name: string;
+  version_id: string;
+  checked_files: number;
+  issues: RepairIssue[];
+}
+
+export interface RepairResult {
+  instance_id: string;
+  version_id: string;
+  repaired_files: number;
+  bytes_downloaded: number;
 }
 
 /** Download engine tuning. */
@@ -143,7 +320,7 @@ export interface JvmConfig {
 }
 
 /** The profile of the flags of the virtual machine. */
-export type FlagsProfile = "default" | "measured";
+export type FlagsProfile = "auto" | "default" | "measured";
 
 /**
  * What the measurement said about one flag of the virtual machine.
@@ -211,6 +388,16 @@ export interface LauncherConfig {
   mods: ModConfig;
   restart: RestartConfig;
   telemetry_enabled: boolean;
+  /** null means the player has not answered the optional analytics prompt. */
+  analytics_consent: boolean | null;
+  appearance: AppearanceConfig;
+}
+
+/** The palette, density and motion of the interface. */
+export interface AppearanceConfig {
+  palette: "moss" | "clay" | "ice" | "ember";
+  density: "comfortable" | "compact";
+  reduce_motion: boolean;
 }
 
 /** Graphics policy applied to a MinLauncher game directory before launch. */
@@ -314,6 +501,19 @@ export interface UpdateView {
   raw_json: unknown | null;
 }
 
+/** The result of downloading and verifying a launcher update. */
+export interface UpdateDownloadView {
+  version: string;
+}
+
+/** Progress of a launcher update download. */
+export interface UpdateDownloadProgress {
+  version: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  ready: boolean;
+}
+
 /** The state of one entry of the download queue. */
 export type DownloadState = "queued" | "downloading" | "completed" | "failed";
 
@@ -373,6 +573,67 @@ export interface BenchmarkList {
   records: BenchmarkView[];
 }
 
+/** One completed interactive benchmark run. */
+export interface BenchmarkRun {
+  id: string;
+  instance_id: string | null;
+  game_version: string;
+  scene: string;
+  loader: string;
+  java_version: string;
+  resolution_width: number;
+  resolution_height: number;
+  graphics_profile: string;
+  mods_fingerprint: string;
+  options_fingerprint: string;
+  compatibility_key: string;
+  flags_profile: "unknown" | FlagsProfile;
+  comparison_key: string;
+  campaign_id: string | null;
+  campaign_pair_index: number | null;
+  is_valid: boolean;
+  invalid_reason: string | null;
+  average_fps: number;
+  one_percent_low_fps: number;
+  peak_rss_mib: number;
+  peak_heap_mib: number;
+  startup_ms: number;
+  frames: number;
+  hardware_json: string;
+  created_at: string;
+}
+
+/** A resumable 30-pair JVM comparison campaign. */
+export interface BenchmarkCampaign {
+  id: string;
+  instance_id: string;
+  game_version: string;
+  scene: string;
+  resolution_width: number;
+  resolution_height: number;
+  mods_fingerprint: string;
+  options_fingerprint: string;
+  graphics_profile: string;
+  next_run_index: number;
+  status: "active" | "complete" | "cancelled";
+  created_at: string;
+  updated_at: string;
+}
+
+/** Live state of the currently selected interactive benchmark run. */
+export interface BenchmarkStatus {
+  run_id: string;
+  phase: "starting" | "waiting" | "warmup" | "measuring" | "complete" | "cancelled" | "failed";
+  warmup_remaining_ms: number;
+  measurement_elapsed_ms: number;
+  duration_ms: number;
+  frames: number;
+  average_fps: number | null;
+  one_percent_low_fps: number | null;
+  saved: boolean;
+  message: string | null;
+}
+
 /**
  * The verdict on a comparison.
  *
@@ -413,6 +674,10 @@ export interface TLauncherBaselineImport {
 export interface RunningGame {
   pid: number | null;
   version_id: string;
+  instance_id?: string | null;
+  instance_name?: string | null;
+  benchmark_run_id?: string | null;
+  benchmark_prepare_ms?: number | null;
   command: string;
   started_at: number;
 }
@@ -430,6 +695,13 @@ export interface LaunchOptions {
   width?: number;
   height?: number;
   java_path?: string;
+  /** Join this server right after the game starts, when the version allows it. */
+  quick_play_multiplayer?: string;
+  benchmark_mode?: boolean;
+  /** Applies only to a benchmark launch; ordinary game settings stay unchanged. */
+  benchmark_flags_profile?: FlagsProfile;
+  benchmark_campaign_id?: string;
+  benchmark_campaign_step?: number;
 }
 
 /**
@@ -444,6 +716,8 @@ export type GameEvent =
   | {
       kind: "exited";
       version_id: string;
+      instance_id: string | null;
+      started_at: number;
       success: boolean;
       code: number | null;
       /** Whether the player stopped the game on purpose. */
@@ -546,4 +820,71 @@ export interface ManifestVersion {
   time: string;
   releaseTime: string;
   sha1: string;
+}
+
+/**
+ * The cached manifest as the backend stores it: snake_case Rust shape,
+ * not the raw Mojang document above.
+ */
+export interface StoredManifestVersion {
+  id: string;
+  kind: VersionKind;
+  url: string;
+  release_time: string;
+  sha1: string;
+}
+
+/** The manifest as `read_manifest` returns it, or null when not cached yet. */
+export interface StoredVersionManifest {
+  latest_release: string;
+  latest_snapshot: string;
+  versions: StoredManifestVersion[];
+}
+
+/** One server of the player's list. */
+export interface ServerEntry {
+  id: string;
+  name: string;
+  /** Canonical `host:port`. */
+  address: string;
+  favorite: boolean;
+  created_at: string;
+}
+
+/** What a server answered to the status request. */
+export interface ServerStatus {
+  host: string;
+  port: number;
+  latency_ms: number;
+  version_name: string;
+  protocol: number;
+  players_online: number;
+  players_max: number;
+  /** The description with its `§` codes kept. */
+  description: string;
+  /** A PNG data URI, or null when the server sends none. */
+  favicon: string | null;
+}
+
+/** The skin saved for one instance. */
+export interface SkinView {
+  /** The 64x64 PNG, base64 encoded, without the data URI prefix. */
+  png_base64: string;
+  /** `slim` or `default`. */
+  model: string;
+}
+
+/** The tail of the log of a game. */
+export interface LogView {
+  path: string;
+  lines: string[];
+}
+
+/** The state of the machine and of the installation. */
+export interface SystemStatus {
+  mojang_reachable: boolean;
+  java: string | null;
+  installed_versions: number;
+  launcher_version: string;
+  data_dir: string;
 }

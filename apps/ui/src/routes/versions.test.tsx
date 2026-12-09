@@ -39,7 +39,9 @@ function versions(): VersionList {
     versions: [
       { id: "26.3", kind: "release", installed: true, java_major: 25 },
       { id: "1.12.2", kind: "release", installed: true, java_major: 8 },
+      { id: "1.20.1", kind: "release", installed: false },
       { id: "26.4-snapshot-5", kind: "snapshot", installed: false },
+      { id: "1.7.4", kind: "release", installed: false },
     ],
     latest_release: "26.3",
     latest_snapshot: "26.4-snapshot-5",
@@ -86,8 +88,16 @@ describe("the screen of the versions", () => {
   it("offers to install a version that is not installed, not to play it", async () => {
     renderScreen();
 
-    const row = await screen.findByRole("row", { name: /26\.4-snapshot-5/ });
+    const row = await screen.findByRole("row", { name: /1\.20\.1/ });
     expect(within(row).getByRole("button", { name: "Установить" })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Играть" })).not.toBeInTheDocument();
+  });
+
+  it("does not offer snapshots or releases outside the supported range", async () => {
+    renderScreen();
+
+    await screen.findByRole("row", { name: /1\.20\.1/ });
+    expect(screen.queryByRole("row", { name: /26\.4-snapshot-5/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /1\.7\.4/ })).not.toBeInTheDocument();
   });
 });

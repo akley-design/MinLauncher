@@ -16,16 +16,21 @@ import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import {
   createInstance,
   createModloaderInstance,
+  checkInstanceFiles,
   importForgeInstance,
   installPerformanceMods,
   installVersion,
   listInstances,
   listModloaderVersions,
   listVersions,
+  recommendInstanceHeap,
   removeInstance,
+  repairInstanceFiles,
+  setInstanceHeapLimit,
   toCommandError,
 } from "../ipc/client";
 import { queryKeys } from "../ipc/queries";
+import type { Instance, ModloaderVersion } from "../ipc/types";
 
 /** The screen of the instances. */
 export function InstancesRoute() {
@@ -33,8 +38,11 @@ export function InstancesRoute() {
   const [name, setName] = useState("");
   const [versionId, setVersionId] = useState("");
   const [modloaderName, setModloaderName] = useState("");
-  const [modloader, setModloader] = useState<"forge" | "fabric">("fabric");
+  const [modloader, setModloader] = useState<
+    "forge" | "fabric" | "neoforge" | "quilt" | "legacyfabric"
+  >("fabric");
   const [modloaderGameVersion, setModloaderGameVersion] = useState("");
+  const [modloaderBuild, setModloaderBuild] = useState("");
   const [removingId, setRemovingId] = useState<string | null>(null);
   const removalDialog = useRef<HTMLDialogElement>(null);
 
@@ -68,6 +76,7 @@ export function InstancesRoute() {
         name: modloaderName.trim(),
         minecraft_version: selectedModloaderVersion,
         loader: modloader,
+        loader_version: selectedModloaderBuild,
       }),
     onSuccess: () => {
       setModloaderName("");
@@ -95,10 +104,42 @@ export function InstancesRoute() {
   });
 
   const installFpsBundle = useMutation({ mutationFn: installPerformanceMods });
+  const checkRepair = useMutation({ mutationFn: checkInstanceFiles });
+  const repair = useMutation({ mutationFn: repairInstanceFiles });
 
   const installed = (versions.data?.versions ?? []).filter((version) => version.installed);
+  const loaderBuildsOf = (entry: ModloaderVersion): string[] =>
+    modloader === "forge"
+      ? entry.forge_versions?.length
+        ? entry.forge_versions
+        : entry.forge_maven_version
+          ? [entry.forge_maven_version]
+          : []
+      : modloader === "fabric"
+        ? entry.fabric_loaders?.length
+          ? entry.fabric_loaders
+          : entry.fabric_loader
+            ? [entry.fabric_loader]
+            : []
+        : modloader === "neoforge"
+          ? entry.neoforge_versions?.length
+            ? entry.neoforge_versions
+            : entry.neoforge_version
+              ? [entry.neoforge_version]
+              : []
+          : modloader === "quilt"
+            ? entry.quilt_loaders?.length
+              ? entry.quilt_loaders
+              : entry.quilt_loader
+                ? [entry.quilt_loader]
+                : []
+            : entry.legacy_fabric_loaders?.length
+              ? entry.legacy_fabric_loaders
+              : entry.legacy_fabric_loader
+                ? [entry.legacy_fabric_loader]
+                : [];
   const availableModloaderVersions = (modloaderCatalog.data?.versions ?? []).filter((entry) =>
-    modloader === "forge" ? entry.forge_version !== null : entry.fabric_loader !== null,
+    loaderBuildsOf(entry).length > 0,
   );
   const selectedModloaderVersion = availableModloaderVersions.some(
     (entry) => entry.minecraft_version === modloaderGameVersion,
@@ -108,6 +149,10 @@ export function InstancesRoute() {
   const selectedModloader = availableModloaderVersions.find(
     (entry) => entry.minecraft_version === selectedModloaderVersion,
   );
+  const selectedModloaderBuilds = selectedModloader ? loaderBuildsOf(selectedModloader) : [];
+  const selectedModloaderBuild = selectedModloaderBuilds.includes(modloaderBuild)
+    ? modloaderBuild
+    : (selectedModloaderBuilds[0] ?? "");
   const removing = instances.data?.instances.find((instance) => instance.id === removingId);
 
   useEffect(() => {
@@ -125,7 +170,7 @@ export function InstancesRoute() {
   }
 
   return (
-    <div className="screen">
+    <div className="screen instances-screen">
       <div className="screen__header">
         <div>
           <div className="screen__eyebrow">Твои миры и сборки</div>
@@ -202,7 +247,7 @@ export function InstancesRoute() {
         </section>
 
         <section className="card">
-          <div className="card__title">Установить Forge или Fabric</div>
+          <div className="card__title">Установить загрузчик модов</div>
           <p className="instances-tools__description">
             Выбери стабильный релиз Minecraft. Лаунчер установит только этот профиль и создаст для
             него отдельную папку.
@@ -236,12 +281,23 @@ export function InstancesRoute() {
                 className="input"
                 value={modloader}
                 onChange={(event) => {
-                  setModloader(event.target.value as "forge" | "fabric");
+                  setModloader(
+                    event.target.value as
+                      | "forge"
+                      | "fabric"
+                      | "neoforge"
+                      | "quilt"
+                      | "legacyfabric",
+                  );
                   setModloaderGameVersion("");
+                  setModloaderBuild("");
                 }}
               >
                 <option value="fabric">Fabric</option>
                 <option value="forge">Forge</option>
+                <option value="neoforge">NeoForge</option>
+                <option value="quilt">Quilt</option>
+                <option value="legacyfabric">Legacy Fabric</option>
               </select>
             </div>
             <div className="field" style={{ flex: 1 }}>
@@ -262,6 +318,24 @@ export function InstancesRoute() {
                 ))}
               </select>
             </div>
+            <div className="field" style={{ flex: 1 }}>
+              <label className="field__label" htmlFor="modloader-build">
+                Билд загрузчика
+              </label>
+              <select
+                id="modloader-build"
+                className="input"
+                value={selectedModloaderBuild}
+                onChange={(event) => setModloaderBuild(event.target.value)}
+                disabled={selectedModloaderBuilds.length === 0}
+              >
+                {selectedModloaderBuilds.map((build) => (
+                  <option key={build} value={build}>
+                    {build}
+                  </option>
+                ))}
+              </select>
+            </div>
             <Button
               type="submit"
               variant="primary"
@@ -276,10 +350,19 @@ export function InstancesRoute() {
           <p className="field__hint" style={{ marginTop: "var(--space-3)" }}>
             {modloaderCatalog.isPending
               ? "Проверяем доступные версии…"
-              : selectedModloader
+              : selectedModloader && selectedModloaderBuild
                 ? modloader === "fabric"
-                  ? `Fabric Loader ${selectedModloader.fabric_loader} · Fabric API ${selectedModloader.fabric_api_version}`
-                  : `Forge ${selectedModloader.forge_version}`
+                  ? `Fabric Loader ${selectedModloaderBuild}` +
+                    (selectedModloader.fabric_api_version
+                      ? ` · Fabric API ${selectedModloader.fabric_api_version}`
+                      : "")
+                  : modloader === "forge"
+                    ? `Forge ${selectedModloaderBuild}`
+                    : modloader === "neoforge"
+                      ? `NeoForge ${selectedModloaderBuild}`
+                      : modloader === "quilt"
+                        ? `Quilt ${selectedModloaderBuild}`
+                        : `Legacy Fabric ${selectedModloaderBuild}`
                 : "Для этого загрузчика нет совместимых стабильных релизов."}
           </p>
           {modloaderCatalog.isError ? (
@@ -346,6 +429,25 @@ export function InstancesRoute() {
                   {instance.game_dir}
                 </p>
                 <div className="instance-card__actions">
+                  <Button
+                    busy={checkRepair.isPending && checkRepair.variables === instance.id}
+                    disabled={repair.isPending}
+                    onClick={() => checkRepair.mutate(instance.id)}
+                    title="Проверить файлы Minecraft по хешам из манифеста Mojang"
+                  >
+                    Проверить файлы
+                  </Button>
+                  {checkRepair.data?.instance_id === instance.id &&
+                  checkRepair.data.issues.length > 0 ? (
+                    <Button
+                      variant="primary"
+                      busy={repair.isPending && repair.variables === instance.id}
+                      disabled={checkRepair.isPending}
+                      onClick={() => repair.mutate(instance.id)}
+                    >
+                      Восстановить · {checkRepair.data.issues.length}
+                    </Button>
+                  ) : null}
                   {instance.version_id.startsWith("1.20.1-forge-") ? (
                     <Button
                       busy={
@@ -367,6 +469,10 @@ export function InstancesRoute() {
                     Убрать
                   </Button>
                 </div>
+                <InstanceMinBoost
+                  key={`${instance.id}:${instance.jvm_args ?? ""}`}
+                  instance={instance}
+                />
               </div>
             </article>
           ))}
@@ -378,6 +484,29 @@ export function InstancesRoute() {
           FPS‑набор готов: {installFpsBundle.data.installed.length} установлено,{" "}
           {installFpsBundle.data.already_present.length} уже было. Он действует только в инстансе{" "}
           {installFpsBundle.data.instance_id}.
+        </p>
+      ) : null}
+      {checkRepair.isSuccess ? (
+        <p className="field__hint">
+          {checkRepair.data.instance_name}: проверено {checkRepair.data.checked_files} файлов,
+          проблем найдено {checkRepair.data.issues.length}.
+          {checkRepair.data.issues.length
+            ? ` ${checkRepair.data.issues
+                .slice(0, 5)
+                .map((issue) => issue.file_name)
+                .join(", ")}`
+            : " Файлы соответствуют манифесту."}
+        </p>
+      ) : null}
+      {repair.isSuccess ? (
+        <p className="field__hint">
+          Восстановлено файлов: {repair.data.repaired_files}; загружено{" "}
+          {repair.data.bytes_downloaded} байт.
+        </p>
+      ) : null}
+      {checkRepair.isError || repair.isError ? (
+        <p role="alert" aria-live="polite" className="field__error">
+          {toCommandError(checkRepair.error ?? repair.error).message}
         </p>
       ) : null}
       {installFpsBundle.isError ? (
@@ -426,4 +555,125 @@ export function InstancesRoute() {
       </dialog>
     </div>
   );
+}
+
+function InstanceMinBoost({ instance }: { instance: Instance }) {
+  const queryClient = useQueryClient();
+  const [heapInput, setHeapInput] = useState(() => instanceHeapMib(instance.jvm_args));
+  const recommendation = useMutation({ mutationFn: () => recommendInstanceHeap(instance.id) });
+  const saveHeap = useMutation({
+    mutationFn: (heapLimitMib: number | null) => setInstanceHeapLimit(instance.id, heapLimitMib),
+    onSuccess: (updated) => {
+      setHeapInput(instanceHeapMib(updated.jvm_args));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.instances() });
+    },
+  });
+
+  return (
+    <details className="instance-minboost">
+      <summary>MinBoost · память Java</summary>
+      <form
+        className="form-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = Number(heapInput);
+          if (Number.isInteger(value) && value >= 512 && value <= 65_536 && value % 256 === 0) {
+            saveHeap.mutate(value);
+          }
+        }}
+      >
+        <label className="field" style={{ flex: 1 }}>
+          <span className="field__label">Максимальный heap (MiB)</span>
+          <input
+            className="input"
+            type="number"
+            min={512}
+            max={65_536}
+            step={256}
+            inputMode="numeric"
+            value={heapInput}
+            onChange={(event) => setHeapInput(event.target.value)}
+          />
+        </label>
+        <Button type="submit" busy={saveHeap.isPending} disabled={!heapInput}>
+          Сохранить
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          busy={saveHeap.isPending}
+          onClick={() => saveHeap.mutate(null)}
+        >
+          Авто
+        </Button>
+      </form>
+      <Button
+        type="button"
+        variant="ghost"
+        busy={recommendation.isPending}
+        onClick={() => recommendation.mutate()}
+      >
+        Подобрать по замерам
+      </Button>
+      <p className="field__hint">
+        При выборе «Авто» MinBoost применит подтверждённый heap при запуске. Пока сопоставимых
+        замеров для этого инстанса и компьютера нет, останется значение версии игры.
+      </p>
+      {recommendation.isSuccess ? (
+        recommendation.data.recommendation ? (
+          <div className="field__hint" role="status">
+            По медиане {recommendation.data.recommendation.candidates_compared} heap-вариантов и{" "}
+            {recommendation.data.recommendation.runs_for_candidate} повторов:{" "}
+            {formatHeapMib(recommendation.data.recommendation.heap_limit_mib)}. Средний FPS{" "}
+            {recommendation.data.recommendation.median_average_fps.toFixed(1)}, 1% low{" "}
+            {recommendation.data.recommendation.median_one_percent_low_fps.toFixed(1)}.
+            <Button
+              type="button"
+              variant="primary"
+              disabled={saveHeap.isPending}
+              onClick={() => saveHeap.mutate(recommendation.data.recommendation!.heap_limit_mib)}
+            >
+              Применить
+            </Button>
+          </div>
+        ) : (
+          <p className="field__hint" role="status">
+            Пока недостаточно сопоставимых замеров: нужно не менее{" "}
+            {recommendation.data.required_runs_per_candidate} повторов для каждого из двух
+            heap-вариантов в этом инстансе, сцене и на этом компьютере.
+          </p>
+        )
+      ) : null}
+      {recommendation.isError ? (
+        <p className="field__error" role="alert">
+          {toCommandError(recommendation.error).message}
+        </p>
+      ) : null}
+      {saveHeap.isError ? (
+        <p className="field__error" role="alert">
+          {toCommandError(saveHeap.error).message}
+        </p>
+      ) : null}
+    </details>
+  );
+}
+
+function instanceHeapMib(raw: string | null): string {
+  if (!raw) return "";
+  try {
+    const value = (JSON.parse(raw) as { max_heap?: unknown }).max_heap;
+    if (typeof value !== "string") return "";
+    const match = /^(\d+)([KMG])?$/i.exec(value);
+    if (!match) return "";
+    const amount = Number(match[1]);
+    const suffix = match[2]?.toUpperCase();
+    const mib = suffix === "G" ? amount * 1024 : suffix === "K" ? Math.ceil(amount / 1024) : amount;
+    return String(mib);
+  } catch {
+    return "";
+  }
+}
+
+function formatHeapMib(value: number): string {
+  return value % 1024 === 0 ? `${value / 1024} GiB` : `${value} MiB`;
 }

@@ -18,7 +18,12 @@ interface GameState {
 
   started: (game: RunningGame) => void;
   willRestart: (attempt: number) => void;
-  exited: (versionId: string, success: boolean, stopped: boolean) => void;
+  exited: (
+    versionId: string,
+    success: boolean,
+    stopped: boolean,
+    instanceId?: string | null,
+  ) => void;
   failed: (message: string) => void;
   beginStart: () => void;
   endStart: () => void;
@@ -80,13 +85,14 @@ export function applyGameEvent(event: GameEvent, store: typeof useGameStore): vo
     return;
   }
 
-  store.getState().exited(event.version_id, event.success, event.stopped);
+  store.getState().exited(event.version_id, event.success, event.stopped, event.instance_id);
 }
 
 /** The returned function stops the listener. */
-export async function watchGame(): Promise<() => void> {
+export async function watchGame(onEvent?: (event: GameEvent) => void): Promise<() => void> {
   const unlisten = await onGameEvent((event) => {
     applyGameEvent(event, useGameStore);
+    onEvent?.(event);
   });
 
   return unlisten;

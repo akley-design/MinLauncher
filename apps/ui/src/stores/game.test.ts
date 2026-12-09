@@ -53,7 +53,15 @@ describe("the state of the game", () => {
     });
 
     applyGameEvent(
-      { kind: "exited", version_id: "26.3", success: true, code: 0, stopped: false },
+      {
+        kind: "exited",
+        instance_id: null,
+        started_at: 1_700_000_000_000,
+        version_id: "26.3",
+        success: true,
+        code: 0,
+        stopped: false,
+      },
       useGameStore,
     );
 
@@ -64,7 +72,15 @@ describe("the state of the game", () => {
 
   it("reports the failure when the game ended badly", () => {
     applyGameEvent(
-      { kind: "exited", version_id: "26.3", success: false, code: 1, stopped: false },
+      {
+        kind: "exited",
+        instance_id: null,
+        started_at: 1_700_000_000_000,
+        version_id: "26.3",
+        success: false,
+        code: 1,
+        stopped: false,
+      },
       useGameStore,
     );
 
@@ -77,7 +93,15 @@ describe("the state of the game", () => {
     // The player closed the game: it did not fall over, and the
     // interface must not say that it did.
     applyGameEvent(
-      { kind: "exited", version_id: "26.3", success: false, code: 1, stopped: true },
+      {
+        kind: "exited",
+        instance_id: null,
+        started_at: 1_700_000_000_000,
+        version_id: "26.3",
+        success: false,
+        code: 1,
+        stopped: true,
+      },
       useGameStore,
     );
 
@@ -134,7 +158,15 @@ describe("the state of the game", () => {
     useGameStore.getState().prepared("26.3", 700);
 
     applyGameEvent(
-      { kind: "exited", version_id: "26.3", success: true, code: 0, stopped: false },
+      {
+        kind: "exited",
+        instance_id: null,
+        started_at: 1_700_000_000_000,
+        version_id: "26.3",
+        success: true,
+        code: 0,
+        stopped: false,
+      },
       useGameStore,
     );
 

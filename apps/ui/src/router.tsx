@@ -1,5 +1,5 @@
 /**
- * The six screens of the launcher.
+ * The screens of the launcher.
  *
  * Hash history is not a preference: the frontend runs on a custom
  * protocol, where a path deep link asks for a file that does not exist.
@@ -15,19 +15,36 @@ import { lazy } from "react";
 
 import { AppShell } from "./components/AppShell";
 
+// The home screen is on the critical path: start fetching its chunk while
+// the entry bundle is still being evaluated, not after the router mounts.
+// Other screens stay lazy.
+const homeChunk = import("./routes/home").then((module) => ({
+  default: module.HomeRoute,
+}));
+
 // These lazy components are route values, not Fast Refresh exports.
 /* eslint-disable react-refresh/only-export-components */
 const DownloadsRoute = lazy(async () => ({
   default: (await import("./routes/downloads")).DownloadsRoute,
 }));
-const HomeRoute = lazy(async () => ({
-  default: (await import("./routes/home")).HomeRoute,
+const HomeRoute = lazy(() => homeChunk);
+const FriendsRoute = lazy(async () => ({
+  default: (await import("./routes/friends")).FriendsRoute,
 }));
 const InstancesRoute = lazy(async () => ({
   default: (await import("./routes/instances")).InstancesRoute,
 }));
 const PerformanceRoute = lazy(async () => ({
   default: (await import("./routes/performance")).PerformanceRoute,
+}));
+const ModsRoute = lazy(async () => ({
+  default: (await import("./routes/mods")).ModsRoute,
+}));
+const ServersRoute = lazy(async () => ({
+  default: (await import("./routes/servers")).ServersRoute,
+}));
+const SkinRoute = lazy(async () => ({
+  default: (await import("./routes/skin")).SkinRoute,
 }));
 const SettingsRoute = lazy(async () => ({
   default: (await import("./routes/settings")).SettingsRoute,
@@ -77,6 +94,13 @@ const performanceRoute = createRoute({
   component: PerformanceRoute,
 });
 
+/** The Modrinth catalog and per-instance mod installation. */
+const modsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/mods",
+  component: ModsRoute,
+});
+
 /** The queue of the downloads. */
 const downloadsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -84,13 +108,38 @@ const downloadsRoute = createRoute({
   component: DownloadsRoute,
 });
 
+/** The MinLauncher friends and game invitations screen. */
+const friendsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/friends",
+  component: FriendsRoute,
+});
+
+/** The servers of the player and their live status. */
+const serversRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers",
+  component: ServersRoute,
+});
+
+/** The editor of the local skin. */
+const skinRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/skin",
+  component: SkinRoute,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  friendsRoute,
   versionsRoute,
   instancesRoute,
   downloadsRoute,
   settingsRoute,
   performanceRoute,
+  modsRoute,
+  serversRoute,
+  skinRoute,
 ]);
 
 /** The router of the launcher. */

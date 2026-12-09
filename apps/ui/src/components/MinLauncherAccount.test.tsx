@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   signInWithOAuth: vi.fn(),
   exchangeCodeForSession: vi.fn(),
+  verifyOtp: vi.fn(),
   onAuthStateChange: vi.fn(),
   getSession: vi.fn(),
   invoke: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("../auth", () => ({
       getSession: mocks.getSession,
       signInWithOAuth: mocks.signInWithOAuth,
       exchangeCodeForSession: mocks.exchangeCodeForSession,
+      verifyOtp: mocks.verifyOtp,
     },
     functions: { invoke: mocks.invoke },
   },
@@ -45,6 +47,8 @@ vi.mock("../auth", () => ({
     const error = url.searchParams.get("error_description") ?? url.searchParams.get("error");
     if (error) return { kind: "error", message: error };
     const code = url.searchParams.get("code");
+    if (code && url.pathname === "/transfer") return { kind: "transfer", code };
+    if (code && url.pathname === "/minecraft") return { kind: "minecraft", code };
     return code ? { kind: "oauth", code } : null;
   },
 }));
@@ -80,6 +84,7 @@ describe("MinLauncherAccount OAuth return", () => {
       error: null,
     });
     mocks.exchangeCodeForSession.mockResolvedValue({ error: null });
+    mocks.verifyOtp.mockResolvedValue({ error: null });
     mocks.invoke.mockResolvedValue({ data: { profile: null }, error: null });
     mocks.upsertMinLauncherAccount.mockResolvedValue({
       accounts: [],
@@ -97,6 +102,10 @@ describe("MinLauncherAccount OAuth return", () => {
     renderAccount();
     fireEvent.click(screen.getByRole("button", { name: "Войти через Google" }));
     expect(await screen.findByText(/Ожидаем подтверждение в браузере/)).toBeInTheDocument();
+    expect(mocks.open).toHaveBeenCalledWith(
+      "https://minlauncher.pages.dev/account?from=launcher&provider=google",
+    );
+    expect(mocks.signInWithOAuth).not.toHaveBeenCalled();
 
     await waitFor(() => expect(mocks.deepLinkHandler).toBeTypeOf("function"));
     await act(async () => {
@@ -110,6 +119,33 @@ describe("MinLauncherAccount OAuth return", () => {
       expect(screen.queryByText(/Ожидаем подтверждение в браузере/)).not.toBeInTheDocument(),
     );
     expect(screen.getByRole("button", { name: "Войти через Google" })).toBeEnabled();
+  });
+
+  it("redeems the website registration handoff and adds the MinLauncher profile", async () => {
+    mocks.invoke.mockImplementation((name, options) => {
+      if (name === "redeem-handoff")
+        return Promise.resolve({ data: { token_hash: "verified-token" }, error: null });
+      if (options?.body?.operation === "get_profile")
+        return Promise.resolve({
+          data: { profile: { nickname: "Player_1", player_uuid: "player-uuid" } },
+          error: null,
+        });
+      return Promise.resolve({ data: null, error: null });
+    });
+    renderAccount();
+    await waitFor(() => expect(mocks.deepLinkHandler).toBeTypeOf("function"));
+
+    await act(async () => {
+      mocks.deepLinkHandler?.(["minlauncher://auth/transfer?code=one-time-code"]);
+    });
+
+    await waitFor(() =>
+      expect(mocks.verifyOtp).toHaveBeenCalledWith({
+        type: "magiclink",
+        token_hash: "verified-token",
+      }),
+    );
+    expect(mocks.upsertMinLauncherAccount).toHaveBeenCalledWith("Player_1", "player-uuid");
   });
 
   it("shows PKCE exchange errors and lets the user retry", async () => {

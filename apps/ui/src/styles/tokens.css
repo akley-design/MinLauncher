@@ -45,3 +45,35 @@
   --shadow-sm: 0 4px 16px #0003;
   --transition: 160ms ease;
 }
+
+/* ---------- the palettes ----------
+ *
+ * Every palette keeps the contrast of the interface: the accent is a
+ * light colour on the dark surfaces, and `--accent-text` is the dark
+ * colour that sits on the accent. A free colour picker cannot promise
+ * that, so the launcher offers a set instead.
+ */
+
+:root[data-palette="clay"] {
+  --accent: #d9a06a;
+  --accent-bright: #e8b988;
+  --accent-hover: #e4b078;
+  --accent-dim: #8a5f3d;
+  --accent-text: #201509;
+}
+
+:root[data-palette="ice"] {
+  --accent: #9cc8e4;
+  --accent-bright: #b7d8ee;
+  --accent-hover: #add2ea;
+  --accent-dim: #567c94;
+  --accent-text: #0d1921;
+}
+
+:root[data-palette="ember"] {
+  --accent: #ef9a72;
+  --accent-bright: #f5b494;
+  --accent-hover: #f3ac88;
+  --accent-dim: #96563a;
+  --accent-text: #211008;
+}

@@ -1,18 +1,16 @@
 import { createClient } from "@supabase/supabase-js";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+
+import { identityStorageGet, identityStorageRemove, identityStorageSet } from "./ipc/client";
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim();
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
 const credentialVault = {
-  getItem: (name: string) =>
-    isTauri()
-      ? invoke<string | null>("identity_storage_get", { key: name })
-      : Promise.resolve(null),
+  getItem: (name: string) => (isTauri() ? identityStorageGet(name) : Promise.resolve(null)),
   setItem: (name: string, value: string) =>
-    isTauri() ? invoke<void>("identity_storage_set", { key: name, value }) : Promise.resolve(),
-  removeItem: (name: string) =>
-    isTauri() ? invoke<void>("identity_storage_remove", { key: name }) : Promise.resolve(),
+    isTauri() ? identityStorageSet(name, value) : Promise.resolve(),
+  removeItem: (name: string) => (isTauri() ? identityStorageRemove(name) : Promise.resolve()),
 };
 
 export const launcherAuth =

@@ -22,6 +22,7 @@ import { SettingsRoute } from "./settings";
 const readSettings = vi.fn<() => Promise<SettingsView>>();
 const writeSettings = vi.fn<(config: LauncherConfig) => Promise<void>>();
 const pickInstallDirectory = vi.fn<() => Promise<string | null>>();
+const systemStatus = vi.fn<() => Promise<import("../ipc/types").SystemStatus>>();
 
 vi.mock("../ipc/client", async () => {
   const actual = await vi.importActual<typeof import("../ipc/client")>("../ipc/client");
@@ -30,6 +31,7 @@ vi.mock("../ipc/client", async () => {
     readSettings: () => readSettings(),
     writeSettings: (config: LauncherConfig) => writeSettings(config),
     pickInstallDirectory: () => pickInstallDirectory(),
+    systemStatus: () => systemStatus(),
     listRuntimes: () => Promise.resolve([]),
   };
 });
@@ -81,6 +83,8 @@ function settings(
       window_ms: 300_000,
     },
     telemetry_enabled: false,
+    analytics_consent: null,
+    appearance: { palette: "moss", density: "comfortable", reduce_motion: false },
     ...overrides,
   };
 
@@ -117,7 +121,8 @@ function settings(
             flag: "-XX:+AlwaysPreTouch",
             applied: false,
             effect_ms: -727,
-            reason: "Замер на этой машине: без этого флага виртуальная машина стартует быстрее",
+            reason:
+              "Замер тестового компьютера для Minecraft 26.3: без флага JVM стартовала быстрее",
           },
         ],
       },
@@ -159,8 +164,16 @@ describe("the screen of the settings", () => {
     readSettings.mockReset();
     writeSettings.mockReset();
     pickInstallDirectory.mockReset();
+    systemStatus.mockReset();
     writeSettings.mockResolvedValue(undefined);
     pickInstallDirectory.mockResolvedValue(null);
+    systemStatus.mockResolvedValue({
+      mojang_reachable: true,
+      java: "C:/runtimes/java-runtime-delta",
+      installed_versions: 2,
+      launcher_version: "0.4.0-beta",
+      data_dir: "C:/data",
+    });
   });
 
   it("shows what the backend sent", async () => {
@@ -222,6 +235,22 @@ describe("the screen of the settings", () => {
     const sent = writeSettings.mock.calls[0]?.[0];
     expect(sent?.mods.preset).toBe("balanced");
     expect(sent?.restart.max_restarts).toBe(3);
+  });
+
+  it("saves the separate anonymous player-statistics consent", async () => {
+    readSettings.mockResolvedValue(settings());
+    const user = userEvent.setup();
+    renderScreen();
+
+    const consent = await screen.findByRole("checkbox", {
+      name: /Отправлять анонимную статистику игроков/i,
+    });
+    expect(consent).not.toBeChecked();
+    await user.click(consent);
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(writeSettings).toHaveBeenCalledTimes(1));
+    expect(writeSettings.mock.calls[0]?.[0]?.analytics_consent).toBe(true);
   });
 
   it("saves the rules of the restart", async () => {

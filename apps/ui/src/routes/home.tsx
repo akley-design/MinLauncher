@@ -9,19 +9,23 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { ActivityProgressSummary } from "@minlauncher/activity-progress";
 
+import { ActivityAtlasLoadout } from "../components/ActivityAtlasLoadout";
 import { Button } from "../components/Button";
-import { Diorama } from "@minlauncher/visuals";
+import { SiteDiorama } from "@minlauncher/visuals/site";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import {
   addOfflineAccount,
   clearNicknameClaim,
+  homeBootstrap,
   offlineAccountIdentity,
+  identityStorageGet,
+  identityStorageRemove,
+  identityStorageSet,
   installVersion,
   listAccounts,
   listInstances,
-  listVersions,
   removeAccount,
   queueNicknameRelease,
   selectAccount,
@@ -29,12 +33,33 @@ import {
   stopGame,
   toCommandError,
 } from "../ipc/client";
-import { launcherAuth } from "../auth";
 import { queryKeys, useLaunchGame } from "../ipc/queries";
 import type { AccountType } from "../ipc/types";
 import { LAUNCH_BUDGET_MS } from "../lib/launches";
 import { plural } from "../lib/plural";
 import { useGameStore } from "../stores/game";
+
+const VERSION_OPTION_LIMIT = 80;
+const SITE_SCENES = [
+  {
+    variant: "island",
+    label: "Остров",
+    title: "Дом у реки",
+    description: "Тихая долина для следующего приключения.",
+  },
+  {
+    variant: "cave",
+    label: "Пещера",
+    title: "Глубины мира",
+    description: "Камень, свет и путь вглубь.",
+  },
+  {
+    variant: "portal",
+    label: "Портал",
+    title: "Новая граница",
+    description: "Выбери мир и отправляйся дальше.",
+  },
+] as const;
 
 /** The screen the launcher opens on. */
 export function HomeRoute() {
@@ -51,100 +76,152 @@ export function HomeRoute() {
   // launcher would have picked on its own is only the default.
   const [picked, setPicked] = useState<string | null>(null);
   const [pickedInstance, setPickedInstance] = useState<string | null>(null);
+  const [versionFilter, setVersionFilter] = useState("");
+  const [sceneVariant, setSceneVariant] =
+    useState<(typeof SITE_SCENES)[number]["variant"]>("island");
   // The field of the name of the player. The empty state of the
   // account points at it, so that the player knows where to type.
   const nameInput = useRef<HTMLInputElement>(null);
 
-  const versions = useQuery({
-    queryKey: queryKeys.versions(),
-    queryFn: listVersions,
+  // One IPC round trip carries the two facts the Play button needs.
+  const bootstrap = useQuery({
+    queryKey: queryKeys.homeBootstrap(),
+    queryFn: homeBootstrap,
   });
+  const versions = bootstrap.data?.versions;
+  const selectedAccountData = bootstrap.data?.selected_account ?? null;
+
+  // Play only needs the versions and the selected account. The heavier
+  // account and instance lists start after that point, so they cannot
+  // hold the button behind them.
+  const homeReady = !bootstrap.isPending && !bootstrap.isError;
 
   const accounts = useQuery({
     queryKey: queryKeys.accounts(),
     queryFn: listAccounts,
+    enabled: homeReady,
   });
 
   useEffect(() => {
-    if (!launcherAuth || !accounts.data) return;
-    for (const claim of accounts.data.nickname_claims) {
-      if (
-        claim.status !== "release_pending" ||
-        reconciledAccounts.current.has(`release:${claim.account_id}`)
-      )
-        continue;
-      reconciledAccounts.current.add(`release:${claim.account_id}`);
-      void (async () => {
-        const key = `ml-nickname-${claim.account_id}`;
-        try {
-          const token = await invoke<string | null>("identity_storage_get", { key });
-          if (!token) throw new Error("Не найден токен для освобождения ника.");
-          const { error } = await launcherAuth.functions.invoke("launcher-nickname", {
-            body: { operation: "release_offline", claim_token: token },
-          });
-          if (error) throw error;
-          await invoke("identity_storage_remove", { key });
-          await clearNicknameClaim(claim.account_id);
-          void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
-        } catch {
-          reconciledAccounts.current.delete(`release:${claim.account_id}`);
-        }
-      })();
+    if (!homeReady) return;
+    try {
+      performance.mark("minlauncher:home-ready");
+      performance.measure("minlauncher:create-root-to-home-ready", {
+        start: "minlauncher:create-root",
+        end: "minlauncher:home-ready",
+      });
+    } catch {
+      // Browser-only instrumentation: absent marks are harmless.
     }
-    for (const account of accounts.data.accounts) {
-      if (account.kind !== "offline" || reconciledAccounts.current.has(account.id)) continue;
-      reconciledAccounts.current.add(account.id);
-      void (async () => {
-        const key = `ml-nickname-${account.id}`;
-        try {
-          const storedToken = await invoke<string | null>("identity_storage_get", { key });
-          const { data, error } = await launcherAuth.functions.invoke("launcher-nickname", {
-            body: {
-              operation: "claim_offline",
-              nickname: account.username,
-              player_uuid: account.uuid,
-              ...(storedToken ? { claim_token: storedToken } : {}),
-            },
-          });
-          if (error) {
-            const status = (error as { context?: Response }).context?.status;
-            if (status === 409 || status === 400) {
-              setNicknameConflicts((current) => ({
-                ...current,
-                [account.id]: "Ник занят. Создайте аккаунт с другим ником.",
-              }));
-              await setNicknameClaimStatus(account.id, account.username, "conflict").catch(
-                () => undefined,
-              );
-            }
-            return;
+    const timer = window.setTimeout(
+      () => window.dispatchEvent(new Event("minlauncher:home-ready")),
+      0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [homeReady]);
+
+  useEffect(() => {
+    if (!homeReady || !accounts.data) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void import("../auth")
+        .then(({ launcherAuth }) => {
+          if (!active || !launcherAuth) return;
+          for (const claim of accounts.data.nickname_claims) {
+            if (
+              claim.status !== "release_pending" ||
+              reconciledAccounts.current.has(`release:${claim.account_id}`)
+            )
+              continue;
+            reconciledAccounts.current.add(`release:${claim.account_id}`);
+            void (async () => {
+              const key = `ml-nickname-${claim.account_id}`;
+              try {
+                const token = await identityStorageGet(key);
+                if (!token) throw new Error("Не найден токен для освобождения ника.");
+                const { error } = await launcherAuth.functions.invoke("launcher-nickname", {
+                  body: { operation: "release_offline", claim_token: token },
+                });
+                if (error) throw error;
+                await identityStorageRemove(key);
+                await clearNicknameClaim(claim.account_id);
+                void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
+              } catch {
+                reconciledAccounts.current.delete(`release:${claim.account_id}`);
+              }
+            })();
           }
-          await setNicknameClaimStatus(account.id, account.username, "reserved");
-          if (!storedToken && typeof data?.claim_token === "string") {
-            await invoke("identity_storage_set", { key, value: data.claim_token });
+          for (const account of accounts.data.accounts) {
+            if (account.kind !== "offline" || reconciledAccounts.current.has(account.id)) continue;
+            reconciledAccounts.current.add(account.id);
+            void (async () => {
+              const key = `ml-nickname-${account.id}`;
+              try {
+                const storedToken = await identityStorageGet(key);
+                const { data, error } = await launcherAuth.functions.invoke("launcher-nickname", {
+                  body: {
+                    operation: "claim_offline",
+                    nickname: account.username,
+                    player_uuid: account.uuid,
+                    ...(storedToken ? { claim_token: storedToken } : {}),
+                  },
+                });
+                if (error) {
+                  const status = (error as { context?: Response }).context?.status;
+                  if (status === 409 || status === 400) {
+                    setNicknameConflicts((current) => ({
+                      ...current,
+                      [account.id]: "Ник занят. Создайте аккаунт с другим ником.",
+                    }));
+                    await setNicknameClaimStatus(account.id, account.username, "conflict").catch(
+                      () => undefined,
+                    );
+                    // A conflict is an answer, not a failure: the claim is not
+                    // tried again for this session.
+                    return;
+                  }
+                  throw error;
+                }
+                await setNicknameClaimStatus(account.id, account.username, "reserved");
+                if (!storedToken && typeof data?.claim_token === "string") {
+                  await identityStorageSet(key, data.claim_token);
+                }
+                setNicknameConflicts((current) => {
+                  const next = { ...current };
+                  delete next[account.id];
+                  return next;
+                });
+              } catch {
+                // Existing accounts stay playable if the network or registry is
+                // unavailable, and the marker is given back so that the next run
+                // of this effect tries the claim again — one network blip at
+                // startup must not silence it for the whole session.
+                reconciledAccounts.current.delete(account.id);
+              }
+            })();
           }
-          setNicknameConflicts((current) => {
-            const next = { ...current };
-            delete next[account.id];
-            return next;
-          });
-        } catch {
-          // Existing accounts stay playable if the network or registry is unavailable.
-        }
-      })();
-    }
-  }, [accounts.data, queryClient]);
+        })
+        .catch((error: unknown) => {
+          console.warn("Не удалось запустить проверку ника", error);
+        });
+    }, 2_500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [accounts.data, homeReady, queryClient]);
 
   const instances = useQuery({
     queryKey: queryKeys.instances(),
     queryFn: listInstances,
+    enabled: homeReady,
   });
 
   // The version that will be played. It is the one the player picked,
   // or the newest release that is installed, or the newest version that
   // is installed, or the latest release of Mojang.
-  const installed = versions.data?.versions.filter((version) => version.installed) ?? [];
-  const latestRelease = versions.data?.latest_release ?? "";
+  const installed = versions?.versions.filter((version) => version.installed) ?? [];
+  const latestRelease = versions?.latest_release ?? "";
   const fallback =
     installed.find((version) => version.kind === "release")?.id ??
     installed[0]?.id ??
@@ -157,20 +234,31 @@ export function HomeRoute() {
       ? undefined
       : instances.data?.instances[0];
   const playVersion = chosenInstance?.version_id ?? chosenVersion;
+  const normalizedVersionFilter = versionFilter.trim().toLowerCase();
+  const matchingInstalled = normalizedVersionFilter
+    ? installed.filter((version) => version.id.toLowerCase().includes(normalizedVersionFilter))
+    : installed;
+  const visibleInstalled = matchingInstalled.slice(0, VERSION_OPTION_LIMIT);
+  const selectedVersion = installed.find((version) => version.id === chosenVersion);
+  if (selectedVersion && !visibleInstalled.some((version) => version.id === selectedVersion.id)) {
+    visibleInstalled.push(selectedVersion);
+  }
 
   // The last launch of the version that is picked. The number is read
   // from the store and not from the answer of the button, so that it is
   // still there when the player comes back to this screen.
   const lastLaunch = launches.find((record) => record.versionId === playVersion);
+  const selectedScene =
+    SITE_SCENES.find((scene) => scene.variant === sceneVariant) ?? SITE_SCENES[0];
 
-  const selected = accounts.data?.accounts.find(
-    (account) => account.id === accounts.data?.selected_id,
-  );
+  const selected =
+    selectedAccountData ??
+    accounts.data?.accounts.find((account) => account.id === accounts.data?.selected_id);
   const heroStatus = running
     ? "МИР ЗАПУЩЕН"
     : starting
       ? "ИГРА ЗАПУСКАЕТСЯ"
-      : accounts.isPending
+      : bootstrap.isPending
         ? "ПРОВЕРКА АККАУНТА"
         : accounts.isError
           ? "ОШИБКА ПРОФИЛЯ"
@@ -189,18 +277,31 @@ export function HomeRoute() {
 
   const chooseAccount = useMutation({
     mutationFn: selectAccount,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
+    onSuccess: (nextAccounts) => {
+      queryClient.setQueryData(queryKeys.accounts(), nextAccounts);
+      queryClient.setQueryData(
+        queryKeys.selectedAccount(),
+        nextAccounts.accounts.find((account) => account.id === nextAccounts.selected_id) ?? null,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.homeBootstrap() });
     },
   });
 
   const deleteAccount = useMutation({
     mutationFn: removeAccount,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() }),
+    onSuccess: (nextAccounts) => {
+      queryClient.setQueryData(queryKeys.accounts(), nextAccounts);
+      queryClient.setQueryData(
+        queryKeys.selectedAccount(),
+        nextAccounts.accounts.find((account) => account.id === nextAccounts.selected_id) ?? null,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.homeBootstrap() });
+    },
   });
 
   const addAccount = useMutation({
     mutationFn: async (username: string) => {
+      const { launcherAuth } = await import("../auth");
       if (!launcherAuth) throw new Error("Не настроен сервер MinLauncher.");
       const identity = await offlineAccountIdentity(username);
       const { data, error } = await launcherAuth.functions.invoke("launcher-nickname", {
@@ -211,7 +312,7 @@ export function HomeRoute() {
         throw new Error("Сервер не подтвердил резервирование ника.");
       const key = `ml-nickname-${identity.id}`;
       try {
-        await invoke("identity_storage_set", { key, value: data.claim_token });
+        await identityStorageSet(key, data.claim_token);
         return await addOfflineAccount(username, data.claim_token);
       } catch (cause) {
         const { error: releaseError } = await launcherAuth.functions.invoke("launcher-nickname", {
@@ -220,7 +321,7 @@ export function HomeRoute() {
         if (releaseError) {
           await queueNicknameRelease(identity.id, username).catch(() => undefined);
         } else {
-          await invoke("identity_storage_remove", { key }).catch(() => undefined);
+          await identityStorageRemove(key).catch(() => undefined);
         }
         throw cause;
       }
@@ -228,6 +329,8 @@ export function HomeRoute() {
     onSuccess: () => {
       setNewAccount("");
       void queryClient.invalidateQueries({ queryKey: queryKeys.accounts() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.selectedAccount() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.homeBootstrap() });
     },
   });
 
@@ -236,19 +339,22 @@ export function HomeRoute() {
   const install = useMutation({
     mutationFn: installVersion,
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.homeVersions() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.homeBootstrap() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.versions() });
     },
   });
 
-  if (versions.isPending) {
+  if (bootstrap.isPending) {
     return <LoadingState label="Читаем список версий…" />;
   }
 
-  if (versions.isError) {
-    return <ErrorState error={versions.error} />;
+  if (bootstrap.isError) {
+    return <ErrorState error={bootstrap.error} />;
   }
 
-  const canPlay = Boolean(playVersion) && Boolean(selected) && !running && !starting;
+  const canPlay =
+    Boolean(playVersion) && Boolean(selectedAccountData) && !running && !starting;
 
   return (
     <div className="screen home-screen">
@@ -278,39 +384,57 @@ export function HomeRoute() {
           </p>
 
           <div className="home-hero__controls">
-            <label className="home-hero__version">
+            <div className="home-hero__version">
               <span>АКТИВНАЯ ВЕРСИЯ</span>
               {installed.length > 0 ? (
-                <select
-                  className="input"
-                  aria-label="Версия"
-                  value={chosenInstance ? `instance:${chosenInstance.id}` : chosenVersion}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value.startsWith("instance:")) {
-                      setPickedInstance(value.slice("instance:".length));
-                      setPicked(null);
-                    } else {
-                      setPicked(value);
-                      setPickedInstance(null);
-                    }
-                  }}
-                >
-                  {(instances.data?.instances ?? []).map((instance) => (
-                    <option key={instance.id} value={`instance:${instance.id}`}>
-                      {instance.name} · {instance.version_id}
-                    </option>
-                  ))}
-                  {installed.map((version) => (
-                    <option key={version.id} value={version.id}>
-                      {version.id}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  {installed.length > VERSION_OPTION_LIMIT && (
+                    <input
+                      className="input"
+                      aria-label="Поиск установленной версии"
+                      autoComplete="off"
+                      placeholder={`Найти версию среди ${installed.length}…`}
+                      value={versionFilter}
+                      onChange={(event) => setVersionFilter(event.target.value)}
+                    />
+                  )}
+                  <select
+                    className="input"
+                    aria-label="Версия"
+                    value={chosenInstance ? `instance:${chosenInstance.id}` : chosenVersion}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value.startsWith("instance:")) {
+                        setPickedInstance(value.slice("instance:".length));
+                        setPicked(null);
+                      } else {
+                        setPicked(value);
+                        setPickedInstance(null);
+                      }
+                    }}
+                  >
+                    {(instances.data?.instances ?? []).map((instance) => (
+                      <option key={instance.id} value={`instance:${instance.id}`}>
+                        {instance.name} · {instance.version_id}
+                      </option>
+                    ))}
+                    {visibleInstalled.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.id}
+                      </option>
+                    ))}
+                  </select>
+                  {matchingInstalled.length > visibleInstalled.length && (
+                    <small className="field__hint" role="status">
+                      Показаны первые {VERSION_OPTION_LIMIT} совпадений; текущая версия может быть
+                      добавлена отдельно. Уточните поиск, чтобы сузить список.
+                    </small>
+                  )}
+                </>
               ) : (
                 <strong>{chosenVersion || "Нет установленной версии"}</strong>
               )}
-            </label>
+            </div>
             <section className="home-game-account">
               <div className="card__title">Игровой аккаунт</div>
 
@@ -454,7 +578,7 @@ export function HomeRoute() {
               </span>
               <span>
                 <b>JAVA</b>{" "}
-                {versions.data?.versions.find((version) => version.id === playVersion)
+                {versions?.versions.find((version) => version.id === playVersion)
                   ?.java_major ?? "AUTO"}
               </span>
               <span>
@@ -474,17 +598,43 @@ export function HomeRoute() {
             </p>
           ) : null}
         </div>
-        <div className="home-hero__scene">
+        <div className={`home-hero__scene home-hero__scene--${sceneVariant}`}>
           <div className="home-hero__scene-label">
-            <span>Верхний мир</span>
+            <span>МИРЫ MINLAUNCHER</span>
+            <span>Сцены сайта</span>
           </div>
-          <Diorama
-            variant="island"
+          <div className="home-world-switch" role="group" aria-label="Выбрать сцену">
+            {SITE_SCENES.map((scene, index) => (
+              <button
+                key={scene.variant}
+                type="button"
+                className={
+                  sceneVariant === scene.variant
+                    ? "home-world-switch__button home-world-switch__button--active"
+                    : "home-world-switch__button"
+                }
+                aria-pressed={sceneVariant === scene.variant}
+                onClick={() => setSceneVariant(scene.variant)}
+              >
+                <span className="home-world-switch__index" aria-hidden="true">
+                  0{index + 1}
+                </span>
+                <span>{scene.label}</span>
+              </button>
+            ))}
+          </div>
+          <SiteDiorama
+            variant={sceneVariant}
             mode="launcher"
             motion={running || starting ? "paused" : "active"}
           />
+          <ActivityAtlasLoadout />
+          <div className="home-hero__progress">
+            <ActivityProgressSummary compact />
+          </div>
           <div className="home-hero__caption">
-            <span>Дом у реки</span>
+            <span>{selectedScene.title}</span>
+            <span>{selectedScene.description}</span>
           </div>
         </div>
       </section>

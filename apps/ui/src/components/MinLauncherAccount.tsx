@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityProgressSummary } from "@minlauncher/activity-progress";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { open } from "@tauri-apps/plugin-shell";
@@ -238,14 +239,11 @@ export function MinLauncherAccount() {
     setBusy(true);
     setError("");
     try {
-      const { data, error: signInError } = await launcherAuth.auth.signInWithOAuth({
-        provider,
-        options: { redirectTo: "minlauncher://auth/callback", skipBrowserRedirect: true },
-      });
-      if (signInError) throw signInError;
-      if (!data.url) throw new Error("Провайдер не вернул адрес входа.");
+      const url = new URL("https://minlauncher.pages.dev/account");
+      url.searchParams.set("from", "launcher");
+      url.searchParams.set("provider", provider);
       setWaitingForBrowser(true);
-      await open(data.url);
+      await open(url.toString());
     } catch (cause) {
       setWaitingForBrowser(false);
       setError(cause instanceof Error ? cause.message : "Не удалось открыть страницу входа.");
@@ -288,6 +286,7 @@ export function MinLauncherAccount() {
       <div className="card__title" id="minlauncher-account-title">
         Аккаунт MinLauncher
       </div>
+      <ActivityProgressSummary />
       {!isTauri() ? (
         <p className="field__hint">Вход доступен в установленном приложении MinLauncher.</p>
       ) : session ? (

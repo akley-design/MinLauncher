@@ -2,10 +2,12 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { ActivityProgressProvider } from "@minlauncher/activity-progress";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { router } from "./router";
+import { launcherAuth } from "./auth";
 import "@minlauncher/visuals/tokens.css";
 import "./styles/global.css";
 import "./styles/shell.css";
@@ -28,10 +30,14 @@ if (!container) {
   throw new Error("the root element is missing from the document");
 }
 
+performance.mark("minlauncher:create-root");
+
 createRoot(container).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <ActivityProgressProvider client={launcherAuth} source="launcher">
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ActivityProgressProvider>
   </StrictMode>,
 );

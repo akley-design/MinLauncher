@@ -4,9 +4,8 @@
  * The three states of the updater are told apart here: there is no
  * server to ask, the launcher is the newest one, and a newer version is
  * waiting. The third one is the only one that offers the button of the
- * installation — and the manifest of the release has to travel back to
- * the backend with the request, so that the version that is installed is
- * the one that was shown.
+ * installation — and the backend downloads and verifies that signed
+ * release before installing it.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,14 +19,16 @@ import { Updates } from "./Updates";
 // The backend is replaced by a mock, so that the test does not need a
 // running desktop application.
 const checkForUpdate = vi.fn<() => Promise<UpdateView>>();
-const installUpdate = vi.fn<(rawJson: unknown) => Promise<void>>();
+const downloadUpdate = vi.fn<(rawJson: unknown) => Promise<{ version: string }>>();
+const installUpdate = vi.fn<() => Promise<void>>();
 
 vi.mock("../ipc/client", async () => {
   const actual = await vi.importActual<typeof import("../ipc/client")>("../ipc/client");
   return {
     ...actual,
     checkForUpdate: () => checkForUpdate(),
-    installUpdate: (rawJson: unknown) => installUpdate(rawJson),
+    downloadUpdate: (rawJson: unknown) => downloadUpdate(rawJson),
+    installUpdate: () => installUpdate(),
   };
 });
 
@@ -83,7 +84,9 @@ function renderSection() {
 describe("the section of the updates", () => {
   beforeEach(() => {
     checkForUpdate.mockReset();
+    downloadUpdate.mockReset();
     installUpdate.mockReset();
+    downloadUpdate.mockResolvedValue({ version: "0.2.0" });
     installUpdate.mockResolvedValue(undefined);
   });
 
@@ -106,7 +109,7 @@ describe("the section of the updates", () => {
     expect(await screen.findByText(/0\.1\.0 — самая свежая/)).toBeInTheDocument();
   });
 
-  it("offers the newer version and sends its manifest back", async () => {
+  it("downloads and installs the newer signed version", async () => {
     checkForUpdate.mockResolvedValue(newer());
     renderSection();
 
@@ -117,8 +120,10 @@ describe("the section of the updates", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Скачать и установить" }));
 
+    await waitFor(() => expect(downloadUpdate).toHaveBeenCalledTimes(1));
+    expect(downloadUpdate).toHaveBeenCalledWith({ version: "0.2.0" });
     await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
-    expect(installUpdate.mock.calls[0]?.[0]).toEqual({ version: "0.2.0" });
+    expect(installUpdate).toHaveBeenCalledWith();
   });
 
   it("shows the failure of the check instead of a version", async () => {

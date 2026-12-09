@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   AccountList,
+  HomeBootstrap,
   Instance,
   InstanceList,
   InstallResult,
@@ -27,6 +28,7 @@ import { HomeRoute } from "./home";
 // The backend is replaced by a mock, so that the test does not need a
 // running desktop application.
 const listVersions = vi.fn<() => Promise<VersionList>>();
+const homeBootstrap = vi.fn<() => Promise<HomeBootstrap>>();
 const listAccounts = vi.fn<() => Promise<AccountList>>();
 const listInstances = vi.fn<() => Promise<InstanceList>>();
 const launchGame =
@@ -38,6 +40,7 @@ vi.mock("../ipc/client", async () => {
   return {
     ...actual,
     listVersions: () => listVersions(),
+    homeBootstrap: () => homeBootstrap(),
     listAccounts: () => listAccounts(),
     listInstances: () => listInstances(),
     launchGame: (options: { version_id: string; instance_id?: string }) => launchGame(options),
@@ -94,11 +97,16 @@ function renderScreen() {
 describe("the screen of the launch", () => {
   beforeEach(() => {
     listVersions.mockReset();
+    homeBootstrap.mockReset();
     listAccounts.mockReset();
     listInstances.mockReset();
     launchGame.mockReset();
     installVersion.mockReset();
     listVersions.mockResolvedValue(versions());
+    homeBootstrap.mockResolvedValue({
+      versions: versions(),
+      selected_account: accounts().accounts[0]!,
+    });
     listAccounts.mockResolvedValue(accounts());
     listInstances.mockResolvedValue({ instances: [] } as InstanceList);
     installVersion.mockResolvedValue({
@@ -133,6 +141,46 @@ describe("the screen of the launch", () => {
     expect(launchGame.mock.calls[0]?.[0]).toEqual({ version_id: "1.12.2" });
   });
 
+  it("switches between the three scenes shared with the website", async () => {
+    renderScreen();
+
+    const island = await screen.findByRole("button", { name: "Остров" });
+    const cave = screen.getByRole("button", { name: "Пещера" });
+    const portal = screen.getByRole("button", { name: "Портал" });
+    expect(island).toHaveAttribute("aria-pressed", "true");
+    expect(cave).toHaveAttribute("aria-pressed", "false");
+    expect(portal).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(cave);
+    expect(cave).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Глубины мира")).toBeInTheDocument();
+  });
+
+  it("shows the compact world-atlas progress beside the shared scene", async () => {
+    renderScreen();
+
+    const progress = await screen.findByLabelText("Прогресс Атласа миров");
+    expect(progress).toHaveClass("activity-progress--compact");
+    expect(progress).toHaveAttribute("data-state", "unavailable");
+  });
+
+  it("enables the selected account's launch while the account list loads", async () => {
+    let finishAccounts!: (value: AccountList) => void;
+    listAccounts.mockReturnValue(
+      new Promise((resolve) => {
+        finishAccounts = resolve;
+      }),
+    );
+
+    renderScreen();
+
+    const play = await screen.findByRole("button", { name: "Играть" });
+    expect(play).toBeEnabled();
+
+    finishAccounts(accounts());
+    await waitFor(() => expect(screen.getByText("Steve")).toBeInTheDocument());
+  });
+
   it("does not offer a version that is not installed", async () => {
     renderScreen();
 
@@ -140,6 +188,45 @@ describe("the screen of the launch", () => {
     const options = Array.from(picker.querySelectorAll("option")).map((option) => option.value);
 
     expect(options).toEqual(["26.3", "1.12.2"]);
+  });
+
+  it("keeps a large installed-version library searchable without mounting every option", async () => {
+    const installedVersions = Array.from({ length: 920 }, (_, index) => ({
+      id: `old-${index}`,
+      kind: "release" as const,
+      installed: true,
+      java_major: 8,
+    }));
+    installedVersions[919] = {
+      id: "1.0.0",
+      kind: "release",
+      installed: true,
+      java_major: 8,
+    };
+    homeBootstrap.mockResolvedValue({
+      versions: {
+        versions: installedVersions,
+        latest_release: "old-0",
+        latest_snapshot: "old-0",
+        installed_count: installedVersions.length,
+      },
+      selected_account: accounts().accounts[0]!,
+    });
+
+    renderScreen();
+
+    const picker = await screen.findByLabelText("Версия");
+    expect(picker.querySelectorAll("option")).toHaveLength(80);
+
+    await userEvent.type(screen.getByLabelText("Поиск установленной версии"), "1.0.0");
+    expect(picker.querySelectorAll("option")).toHaveLength(2);
+    expect(picker.querySelector('option[value="1.0.0"]')).toBeInTheDocument();
+
+    await userEvent.selectOptions(picker, "1.0.0");
+    await userEvent.click(screen.getByRole("button", { name: "Играть" }));
+
+    await waitFor(() => expect(launchGame).toHaveBeenCalledTimes(1));
+    expect(launchGame.mock.calls[0]?.[0]).toEqual({ version_id: "1.0.0" });
   });
 
   it("starts the selected isolated instance", async () => {
@@ -156,7 +243,8 @@ describe("the screen of the launch", () => {
 
     renderScreen();
     const picker = await screen.findByLabelText("Версия");
-    expect(picker).toHaveValue("instance:forge-1201");
+    // Instances are loaded after the home screen is ready.
+    await waitFor(() => expect(picker).toHaveValue("instance:forge-1201"));
     await userEvent.click(screen.getByRole("button", { name: "Играть" }));
 
     await waitFor(() => expect(launchGame).toHaveBeenCalledTimes(1));
@@ -167,11 +255,14 @@ describe("the screen of the launch", () => {
   });
 
   it("offers to install a version when none is installed", async () => {
-    listVersions.mockResolvedValue({
-      versions: [{ id: "26.3", kind: "release", installed: false, java_major: 25 }],
-      latest_release: "26.3",
-      latest_snapshot: "26.3",
-      installed_count: 0,
+    homeBootstrap.mockResolvedValue({
+      versions: {
+        versions: [{ id: "26.3", kind: "release", installed: false, java_major: 25 }],
+        latest_release: "26.3",
+        latest_snapshot: "26.3",
+        installed_count: 0,
+      },
+      selected_account: accounts().accounts[0]!,
     });
     renderScreen();
 

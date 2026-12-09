@@ -68,7 +68,7 @@ svg {
   display: block;
 }
 ::selection {
-  background: #b6d87944;
+  background: color-mix(in srgb, var(--accent) 27%, transparent);
   color: var(--text);
 }
 ::-webkit-scrollbar {
@@ -121,4 +121,22 @@ svg {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* The appearance the player picked. The settings only name a palette and
+ * a density; the look itself stays in the stylesheet. */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-density="compact"] .card {
+  padding: 12px 14px;
+}
+
+:root[data-density="compact"] .screen {
+  gap: 12px;
 }

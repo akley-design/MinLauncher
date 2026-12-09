@@ -28,7 +28,7 @@ import { progressOf, useInstallStore } from "../stores/install";
 /** The screen of the versions. */
 export function VersionsRoute() {
   const queryClient = useQueryClient();
-  const [filter, setFilter] = useState<VersionKind | "all">("all");
+  const [filter, setFilter] = useState<VersionKind | "all">("release");
   const [search, setSearch] = useState("");
 
   const versions = useQuery({
@@ -68,6 +68,11 @@ export function VersionsRoute() {
     const needle = search.trim().toLowerCase();
 
     return all.filter((version) => {
+      // The supported range is releases 1.7.5–26.3 only: snapshots and
+      // the alpha/beta eras are not offered, whatever the filter says.
+      if (version.kind !== "release" || !inSupportedRange(version.id)) {
+        return false;
+      }
       if (filter !== "all" && version.kind !== filter) {
         return false;
       }
@@ -155,7 +160,7 @@ export function VersionsRoute() {
           onChange={(event) => setSearch(event.target.value)}
         />
         <div className="filters">
-          {(["all", "release", "snapshot", "old_beta", "old_alpha"] as const).map((kind) => (
+          {(["all", "release"] as const).map((kind) => (
             <button
               key={kind}
               type="button"
@@ -238,3 +243,18 @@ const KIND_LABELS: Record<VersionKind | "all", string> = {
   old_beta: "Старые beta",
   old_alpha: "Старые alpha",
 };
+
+/** Whether the id is a numeric release inside 1.7.5–26.3 (inclusive). */
+function inSupportedRange(id: string): boolean {
+  const core = id.split("-")[0] ?? id;
+  const parts = core.split(".");
+  if (parts.length < 2 || parts.length > 3 || !parts.every((part) => /^\d+$/.test(part))) {
+    return false;
+  }
+  const key = parts.map((part) => Number(part));
+  while (key.length < 3) key.push(0);
+  const atLeast = (key[0] ?? 0) > 1 || (key[1] ?? 0) > 7 || ((key[1] ?? 0) === 7 && (key[2] ?? 0) >= 5);
+  const atMost = (key[0] ?? 0) < 26 || ((key[0] ?? 0) === 26 && (key[1] ?? 0) < 3) || ((key[0] ?? 0) === 26 && (key[1] ?? 0) === 3 && (key[2] ?? 0) === 0);
+  const majorOne = (key[0] ?? 0) === 1;
+  return ((majorOne && atLeast) || (key[0] ?? 0) > 1) && atMost;
+}

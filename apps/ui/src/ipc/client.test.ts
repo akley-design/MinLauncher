@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { CommandError, downloadUpdate, toCommandError } from "./client";
 
-import { CommandError, toCommandError } from "./client";
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 /**
  * The failure of a command.
@@ -41,5 +44,20 @@ describe("the failure of a command", () => {
   it("does not wrap a failure twice", () => {
     const original = new CommandError("network", "no route to host");
     expect(toCommandError(original)).toBe(original);
+  });
+});
+
+describe("launcher update downloads", () => {
+  it("shares an in-flight download for the same signed offer", async () => {
+    invoke.mockResolvedValue({ version: "0.2.0" });
+    const offer = { version: "0.2.0", signature: "signed" };
+
+    const first = downloadUpdate(offer);
+    const second = downloadUpdate({ ...offer });
+
+    expect(second).toBe(first);
+    await expect(first).resolves.toEqual({ version: "0.2.0" });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("download_update", { rawJson: offer });
   });
 });

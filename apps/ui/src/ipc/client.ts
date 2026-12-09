@@ -17,25 +17,51 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import type {
+  Account,
   AccountList,
   BenchmarkList,
+  BenchmarkCampaign,
+  BenchmarkRun,
+  BenchmarkStatus,
+  Directories,
   DownloadEntry,
+  HomeBootstrap,
   InstallOptions,
   InstallResult,
   InGameComparisons,
   IpcError,
+  Instance,
   InstanceList,
   LaunchOptions,
   LaunchResult,
   ManifestSummary,
   ModloaderCatalog,
+  MinBoostFlagsRecommendation,
+  MinBoostHeapRecommendation,
+  ModrinthInstallResult,
+  ModrinthInstallPlan,
+  InstanceSnapshot,
+  LogView,
+  ModrinthProjectType,
+  ModrinthSearchPage,
+  ModrinthVersion,
+  FabricPerformanceModInstall,
   PerformanceModInstall,
+  RepairCheck,
+  RepairResult,
   RuntimeResult,
   RuntimeView,
   SettingsView,
+  ServerEntry,
+  ServerStatus,
+  SkinView,
+  StoredVersionManifest,
+  SystemStatus,
+  UpdateDownloadView,
   TLauncherBaselineImport,
   UpdateView,
   VersionList,
+  VersionScanReport,
 } from "./types";
 
 /**
@@ -106,9 +132,24 @@ export function listVersions(): Promise<VersionList> {
   return call<VersionList>("list_versions");
 }
 
+/** The installed versions used by the home screen. */
+export function listHomeVersions(): Promise<VersionList> {
+  return call<VersionList>("list_home_versions");
+}
+
+/** The two startup reads of the home screen, in one IPC round trip. */
+export function homeBootstrap(): Promise<HomeBootstrap> {
+  return call<HomeBootstrap>("home_bootstrap");
+}
+
 /** Fetch the manifest from Mojang and remember what it says. */
 export function refreshManifest(): Promise<ManifestSummary> {
   return call<ManifestSummary>("refresh_manifest");
+}
+
+/** Read the cached manifest without network, or null when not fetched yet. */
+export function readManifest(): Promise<StoredVersionManifest | null> {
+  return call<StoredVersionManifest | null>("read_manifest");
 }
 
 /** Install a version of the game. */
@@ -155,6 +196,11 @@ export function retryDownload(url: string): Promise<DownloadEntry> {
 /** The accounts of the launcher, and which one is selected. */
 export function listAccounts(): Promise<AccountList> {
   return call<AccountList>("list_accounts");
+}
+
+/** The account the launcher will use for the next launch. */
+export function selectedAccount(): Promise<Account | null> {
+  return call<Account | null>("selected_account");
 }
 
 /** Select the account the game is started with. */
@@ -239,6 +285,23 @@ export function removeAccount(accountId: string): Promise<AccountList> {
   return call<AccountList>("remove_account", { accountId });
 }
 
+// --- the secure storage -----------------------------------------------
+
+/** Read an OAuth session item from the OS credential vault. */
+export function identityStorageGet(key: string): Promise<string | null> {
+  return call<string | null>("identity_storage_get", { key });
+}
+
+/** Store an OAuth session item in the OS credential vault. */
+export function identityStorageSet(key: string, value: string): Promise<void> {
+  return call<void>("identity_storage_set", { key, value });
+}
+
+/** Remove an OAuth session item from the OS credential vault. */
+export function identityStorageRemove(key: string): Promise<void> {
+  return call<void>("identity_storage_remove", { key });
+}
+
 // --- the instances ---------------------------------------------------
 
 /** The instances of the launcher. */
@@ -251,7 +314,7 @@ export function createInstance(name: string, versionId: string): Promise<Instanc
   return call<InstanceList>("create_instance", { name, versionId });
 }
 
-/** Stable Forge/Fabric choices and the newest stable Fabric API per game release. */
+/** Stable Forge/Fabric/NeoForge choices and the newest stable Fabric API per game release. */
 export function listModloaderVersions(): Promise<ModloaderCatalog> {
   return call<ModloaderCatalog>("list_modloader_versions");
 }
@@ -260,9 +323,28 @@ export function listModloaderVersions(): Promise<ModloaderCatalog> {
 export function createModloaderInstance(options: {
   name: string;
   minecraft_version: string;
-  loader: "forge" | "fabric";
+  loader: "forge" | "fabric" | "neoforge" | "quilt" | "legacyfabric";
+  loader_version?: string;
 }): Promise<InstanceList> {
   return call<InstanceList>("create_modloader_instance", { options });
+}
+
+/** Recommend a heap from same-machine runs that match this instance profile. */
+export function recommendInstanceHeap(instanceId: string): Promise<MinBoostHeapRecommendation> {
+  return call<MinBoostHeapRecommendation>("recommend_instance_heap", { instanceId });
+}
+
+/** Read the paired-run evidence for one instance's automatic JVM profile. */
+export function recommendInstanceFlags(instanceId: string): Promise<MinBoostFlagsRecommendation> {
+  return call<MinBoostFlagsRecommendation>("recommend_instance_flags", { instanceId });
+}
+
+/** Save or clear an instance's explicit maximum Java heap, in MiB. */
+export function setInstanceHeapLimit(
+  instanceId: string,
+  heapLimitMib: number | null,
+): Promise<Instance> {
+  return call<Instance>("set_instance_heap_limit", { instanceId, heapLimitMib });
 }
 
 /** Copy the local Forge profile into a private MinLauncher instance. */
@@ -277,6 +359,111 @@ export function importForgeInstance(sourceProfileId: string, name: string): Prom
 /** Install the checksum-pinned Forge 1.20.1 performance bundle into a private instance. */
 export function installPerformanceMods(instanceId: string): Promise<PerformanceModInstall> {
   return call<PerformanceModInstall>("install_performance_mods", { instanceId });
+}
+
+/** Install the pinned Sodium build into an isolated Fabric 26.3 instance. */
+export function installFabricPerformanceMod(
+  instanceId: string,
+): Promise<FabricPerformanceModInstall> {
+  return call<FabricPerformanceModInstall>("install_fabric_performance_mod", { instanceId });
+}
+
+/** Search Modrinth projects using exact game and loader compatibility filters. */
+export function searchModrinthProjects(options: {
+  query: string;
+  projectType: ModrinthProjectType;
+  minecraftVersion: string;
+  loader: string | null;
+  offset: number;
+}): Promise<ModrinthSearchPage> {
+  return call<ModrinthSearchPage>("search_modrinth_projects", options);
+}
+
+/** List stable Modrinth releases that match the selected game and loader. */
+export function listModrinthProjectVersions(options: {
+  projectId: string;
+  projectType: ModrinthProjectType;
+  minecraftVersion: string;
+  loader: string | null;
+}): Promise<ModrinthVersion[]> {
+  return call<ModrinthVersion[]>("list_modrinth_project_versions", options);
+}
+
+/** Install the reviewed Modrinth version and its selected optional add-ons. */
+export function installModrinthVersion(options: {
+  instanceId: string;
+  projectType: ModrinthProjectType;
+  versionId: string;
+  expectedPlanFingerprint: string;
+  loader: string | null;
+  selectedOptionalDependencies: string[] | null;
+  includeDependencies: boolean;
+}): Promise<ModrinthInstallResult> {
+  return call<ModrinthInstallResult>("install_modrinth_version", options);
+}
+
+/** Resolve exact files, required dependencies and selectable optional add-ons. */
+export function previewModrinthInstall(options: {
+  instanceId: string;
+  projectType: ModrinthProjectType;
+  versionId: string;
+  loader: string | null;
+  selectedOptionalDependencies: string[] | null;
+  includeDependencies: boolean;
+}): Promise<ModrinthInstallPlan> {
+  return call<ModrinthInstallPlan>("preview_modrinth_install", options);
+}
+
+/** List the mods of one instance, read from the jars themselves. */
+export function listInstanceMods(instanceId: string): Promise<import("./types").InstalledMod[]> {
+  return call<import("./types").InstalledMod[]>("list_instance_mods", { instanceId });
+}
+
+/** Enable or disable one installed mod by renaming its file. */
+export function setInstanceModEnabled(
+  instanceId: string,
+  fileName: string,
+  enabled: boolean,
+): Promise<void> {
+  return call<void>("set_instance_mod_enabled", { instanceId, fileName, enabled });
+}
+
+/** Remove one installed mod; a snapshot is kept first. */
+export function removeInstanceMod(instanceId: string, fileName: string): Promise<void> {
+  return call<void>("remove_instance_mod", { instanceId, fileName });
+}
+
+/** Install a user-downloaded OptiFine jar into a Forge/NeoForge instance. */
+export function installOptifine(instanceId: string, jarPath: string): Promise<string> {
+  return call<string>("install_optifine", { instanceId, jarPath });
+}
+
+/** Download the stable OptiFine build for the instance's game from optifine.net. */
+export function downloadOptifine(instanceId: string): Promise<string> {
+  return call<string>("download_optifine", { instanceId });
+}
+
+/** List local mods/config snapshots available for one private instance. */
+export function listInstanceSnapshots(instanceId: string): Promise<InstanceSnapshot[]> {
+  return call<InstanceSnapshot[]>("list_instance_snapshots", { instanceId });
+}
+
+/** Restore one checked mods/config snapshot. */
+export function restoreInstanceSnapshot(
+  instanceId: string,
+  snapshotId: string,
+): Promise<InstanceSnapshot> {
+  return call<InstanceSnapshot>("restore_instance_snapshot", { instanceId, snapshotId });
+}
+
+/** Check manifest-owned Minecraft files used by a managed instance. */
+export function checkInstanceFiles(instanceId: string): Promise<RepairCheck> {
+  return call<RepairCheck>("check_instance_files", { instanceId });
+}
+
+/** Restore missing or checksum-mismatched game files for an instance. */
+export function repairInstanceFiles(instanceId: string): Promise<RepairResult> {
+  return call<RepairResult>("repair_instance_files", { instanceId });
 }
 
 /** Remove an instance. Its directory is kept. */
@@ -301,6 +488,88 @@ export function pickInstallDirectory(): Promise<string | null> {
   return call<string | null>("pick_install_directory");
 }
 
+/** Read the directories the launcher uses. */
+export function readDirectories(): Promise<Directories> {
+  return call<Directories>("read_directories");
+}
+
+/** Scan the installation directory and remember what is installed there. */
+export function rescanVersions(): Promise<VersionScanReport> {
+  return call<VersionScanReport>("rescan_versions");
+}
+
+// --- the servers -----------------------------------------------------
+
+/** The servers of the player, pinned ones first. */
+export function listServers(): Promise<ServerEntry[]> {
+  return call<ServerEntry[]>("list_servers");
+}
+
+/** Add a server to the list. */
+export function addServer(name: string, address: string): Promise<ServerEntry> {
+  return call<ServerEntry>("add_server", { name, address });
+}
+
+/** Remove a server from the list. */
+export function removeServer(id: string): Promise<void> {
+  return call<void>("remove_server", { id });
+}
+
+/** Pin or unpin a server. */
+export function setServerFavorite(id: string, favorite: boolean): Promise<void> {
+  return call<void>("set_server_favorite", { id, favorite });
+}
+
+/** Ask a server for its status. */
+export function pingServer(address: string): Promise<ServerStatus> {
+  return call<ServerStatus>("ping_server", { address });
+}
+
+/** Whether the version can join a server in one step. */
+export function versionSupportsQuickPlay(versionId: string): Promise<boolean> {
+  return call<boolean>("version_supports_quick_play", { versionId });
+}
+
+// --- the skin of the local player -------------------------------------
+
+/** Save the skin of an instance; the module that reads it is put in place. */
+export function saveInstanceSkin(
+  instanceId: string,
+  pngBase64: string,
+  model: "default" | "slim",
+): Promise<void> {
+  return call<void>("save_instance_skin", { instanceId, pngBase64, model });
+}
+
+/** The skin saved for an instance, when there is one. */
+export function readInstanceSkin(instanceId: string): Promise<SkinView | null> {
+  return call<SkinView | null>("read_instance_skin", { instanceId });
+}
+
+/** Remove the skin of an instance. */
+export function clearInstanceSkin(instanceId: string): Promise<void> {
+  return call<void>("clear_instance_skin", { instanceId });
+}
+
+/** Whether the local skin can be applied to an instance. */
+export function instanceSkinSupported(instanceId: string): Promise<boolean> {
+  return call<boolean>("instance_skin_supported", { instanceId });
+}
+
+// --- the console ------------------------------------------------------
+
+/** The last lines of the log of an instance, or of the default game directory. */
+export function readInstanceLog(instanceId: string | null, lines = 300): Promise<LogView> {
+  return call<LogView>("read_instance_log", { instanceId, lines });
+}
+
+// --- the state of the machine ----------------------------------------
+
+/** The network of Mojang, the Java runtime and what is installed. */
+export function systemStatus(): Promise<SystemStatus> {
+  return call<SystemStatus>("system_status");
+}
+
 // --- the updates of the launcher itself -------------------------------
 
 /**
@@ -313,14 +582,33 @@ export function checkForUpdate(): Promise<UpdateView> {
   return call<UpdateView>("check_for_update");
 }
 
-/**
- * Download the announced update and put it in place.
- *
- * The manifest of the release comes from the check, so that the version
- * that is installed is the one that was shown.
- */
-export function installUpdate(rawJson: unknown): Promise<void> {
-  return call<void>("install_update", { rawJson });
+let pendingUpdateDownload: {
+  offer: string;
+  request: Promise<UpdateDownloadView>;
+} | null = null;
+
+/** Download and signature-check the update shown by the current check. */
+export function downloadUpdate(rawJson: unknown): Promise<UpdateDownloadView> {
+  const offer = JSON.stringify(rawJson);
+  if (pendingUpdateDownload?.offer === offer) return pendingUpdateDownload.request;
+
+  const request = call<UpdateDownloadView>("download_update", { rawJson });
+  const pending = { offer, request };
+  pendingUpdateDownload = pending;
+  void request.then(
+    () => {
+      if (pendingUpdateDownload === pending) pendingUpdateDownload = null;
+    },
+    () => {
+      if (pendingUpdateDownload === pending) pendingUpdateDownload = null;
+    },
+  );
+  return request;
+}
+
+/** Install the signed package that was downloaded earlier. */
+export function installUpdate(): Promise<void> {
+  return call<void>("install_update");
 }
 
 // --- the measurements ------------------------------------------------
@@ -328,6 +616,11 @@ export function installUpdate(rawJson: unknown): Promise<void> {
 /** The newest measurement of every metric. */
 export function latestBenchmarks(): Promise<BenchmarkList> {
   return call<BenchmarkList>("latest_benchmarks");
+}
+
+/** The measurements of one metric, newest first. */
+export function listBenchmarks(metric: string, scenario: string): Promise<BenchmarkList> {
+  return call<BenchmarkList>("list_benchmarks", { metric, scenario });
 }
 
 /** The comparison of the game with the mod and without it. */
@@ -345,6 +638,64 @@ export function importTLauncherBaseline(samplesJson: string): Promise<TLauncherB
 /** Start the game. */
 export function launchGame(options: LaunchOptions): Promise<LaunchResult> {
   return call<LaunchResult>("launch_game", { options });
+}
+
+/** Completed interactive benchmark runs, newest first. */
+export function listBenchmarkRuns(): Promise<BenchmarkRun[]> {
+  return call<BenchmarkRun[]>("list_benchmark_runs");
+}
+
+/** The most recently created guided campaign, including completed campaigns. */
+export function latestBenchmarkCampaign(): Promise<BenchmarkCampaign | null> {
+  return call<BenchmarkCampaign | null>("latest_benchmark_campaign");
+}
+
+/** Accepted, excluded, and pending runs belonging to one guided campaign. */
+export function listBenchmarkCampaignRuns(campaignId: string): Promise<BenchmarkRun[]> {
+  return call<BenchmarkRun[]>("list_benchmark_campaign_runs", { campaignId });
+}
+
+/** Create a durable 30-pair JVM comparison campaign. */
+export function createBenchmarkCampaign(input: {
+  instanceId: string;
+  scene: string;
+  resolutionWidth: number;
+  resolutionHeight: number;
+}): Promise<BenchmarkCampaign> {
+  return call<BenchmarkCampaign>("create_benchmark_campaign", input);
+}
+
+/** Cancel an active campaign while keeping its results. */
+export function cancelBenchmarkCampaign(campaignId: string): Promise<void> {
+  return call<void>("cancel_benchmark_campaign", { campaignId });
+}
+
+/** Review a completed campaign run. Excluded runs need a reason. */
+export function reviewBenchmarkCampaignRun(
+  runId: string,
+  accepted: boolean,
+  reason?: string,
+): Promise<BenchmarkCampaign> {
+  return call<BenchmarkCampaign>("review_benchmark_campaign_run", {
+    runId,
+    accepted,
+    reason,
+  });
+}
+
+/** Start the fixed measurement after the player enters the chosen scene. */
+export function startBenchmarkMeasurement(scene: string): Promise<BenchmarkStatus> {
+  return call<BenchmarkStatus>("start_benchmark_measurement", { scene });
+}
+
+/** Cancel the current fixed-window measurement without closing Minecraft. */
+export function cancelBenchmarkMeasurement(): Promise<BenchmarkStatus> {
+  return call<BenchmarkStatus>("cancel_benchmark_measurement");
+}
+
+/** Read progress and the current result of an interactive benchmark. */
+export function benchmarkStatus(runId: string): Promise<BenchmarkStatus> {
+  return call<BenchmarkStatus>("benchmark_status", { runId });
 }
 
 /** Stop the game. */

@@ -14,7 +14,13 @@ import { Button } from "../components/Button";
 import { JavaRuntimes } from "../components/JavaRuntimes";
 import { ErrorState, LoadingState } from "../components/States";
 import { Updates } from "../components/Updates";
-import { pickInstallDirectory, readSettings, toCommandError, writeSettings } from "../ipc/client";
+import {
+  pickInstallDirectory,
+  readSettings,
+  systemStatus,
+  toCommandError,
+  writeSettings,
+} from "../ipc/client";
 import { onInstallRootEvent } from "../ipc/events";
 import { queryKeys } from "../ipc/queries";
 import { formatBytes } from "../lib/format";
@@ -26,6 +32,14 @@ import type {
   LauncherConfig,
   ProfileFlags,
 } from "../ipc/types";
+
+/** The curated palettes. Every one keeps the contrast of the interface. */
+const PALETTES = [
+  { id: "moss", label: "Мох", accent: "#b6d879" },
+  { id: "clay", label: "Глина", accent: "#d9a06a" },
+  { id: "ice", label: "Лёд", accent: "#9cc8e4" },
+  { id: "ember", label: "Уголь", accent: "#ef9a72" },
+] as const;
 
 /** The screen of the settings. */
 export function SettingsRoute() {
@@ -182,6 +196,9 @@ function SettingsForm({
   return (
     <>
       <nav className="settings-section-nav" aria-label="Разделы настроек">
+        <a href="#appearance" onClick={scrollToSettingsSection}>
+          Внешний вид
+        </a>
         <a href="#optimization" onClick={scrollToSettingsSection}>
           Игра
         </a>
@@ -203,7 +220,75 @@ function SettingsForm({
         <a href="#folders" onClick={scrollToSettingsSection}>
           Папки
         </a>
+        <a href="#status" onClick={scrollToSettingsSection}>
+          Состояние
+        </a>
       </nav>
+      <section className="card settings-section" id="appearance">
+        <div className="card__title">Внешний вид</div>
+        <div className="palette-choice" role="group" aria-label="Палитра интерфейса">
+          {PALETTES.map((palette) => (
+            <button
+              key={palette.id}
+              type="button"
+              className={
+                draft.appearance.palette === palette.id
+                  ? "palette-choice__option palette-choice__option--active"
+                  : "palette-choice__option"
+              }
+              aria-pressed={draft.appearance.palette === palette.id}
+              onClick={() => patch({ appearance: { ...draft.appearance, palette: palette.id } })}
+            >
+              <span
+                className="palette-choice__swatch"
+                style={{ background: palette.accent }}
+                aria-hidden="true"
+              />
+              <strong>{palette.label}</strong>
+            </button>
+          ))}
+        </div>
+        <div className="settings-grid">
+          <div className="field" style={{ flex: 1 }}>
+            <label className="field__label" htmlFor="density">
+              Плотность
+            </label>
+            <select
+              id="density"
+              name="density"
+              className="input"
+              value={draft.appearance.density}
+              onChange={(event) =>
+                patch({
+                  appearance: {
+                    ...draft.appearance,
+                    density: event.target.value === "compact" ? "compact" : "comfortable",
+                  },
+                })
+              }
+            >
+              <option value="comfortable">Просторная</option>
+              <option value="compact">Компактная</option>
+            </select>
+          </div>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              name="reduceMotion"
+              checked={draft.appearance.reduce_motion}
+              onChange={(event) =>
+                patch({
+                  appearance: { ...draft.appearance, reduce_motion: event.target.checked },
+                })
+              }
+            />
+            <span>
+              <span className="toggle__title">Меньше анимаций</span>
+              <span className="toggle__hint">Убирает плавные переходы и движения</span>
+            </span>
+          </label>
+        </div>
+      </section>
       <section className="card settings-section" id="optimization">
         <div className="card__title">Игровая оптимизация</div>
         <div className="profile-choice" role="group" aria-label="Профиль графики">
@@ -260,6 +345,21 @@ function SettingsForm({
               <span className="toggle__title">Сворачивать в трей</span>
               <span className="toggle__hint">
                 Закрытие окна прячет лаунчер, а игра продолжает идти
+              </span>
+            </span>
+          </label>
+
+          <label className="toggle">
+            <input
+              type="checkbox"
+              name="analyticsConsent"
+              checked={draft.analytics_consent === true}
+              onChange={(event) => patch({ analytics_consent: event.target.checked })}
+            />
+            <span>
+              <span className="toggle__title">Отправлять анонимную статистику игроков</span>
+              <span className="toggle__hint">
+                Только случайный ID установки при запуске игры. Без ника и аккаунтов.
               </span>
             </span>
           </label>
@@ -524,13 +624,18 @@ function SettingsForm({
               })
             }
           >
+            <option value="auto">Автоматически: только после подтверждённых замеров</option>
             <option value="default">Как в версии игры</option>
-            <option value="measured">По замеру на этой машине</option>
+            <option value="measured">
+              По замеру: Windows · Ryzen 5 PRO 4650G · Java 25 · Minecraft 26.3
+            </option>
           </select>
           <span className="field__hint">
             {draft.jvm.flags_profile === "measured"
-              ? "Лаунчер выключает флаги, которые на этой машине замедляли старт"
-              : "Лаунчер не трогает флаги, которые предписывает версия игры"}
+              ? "Поправка применяется только на Windows с AMD Ryzen 5 PRO 4650G, Minecraft 26.3 и Mojang Java 25 (java-runtime-epsilon). На другом ПК, версии игры или Java runtime лаунчер сохраняет флаги версии игры."
+              : draft.jvm.flags_profile === "auto"
+                ? "Автовыбор включит измеренную поправку только после 30 стабильных пар запусков на этом ПК и с этими настройками. Пока подтверждения нет, используются флаги версии игры."
+                : "Лаунчер не трогает флаги, которые предписывает версия игры"}
           </span>
 
           {decisions.map((decision) => (
@@ -737,6 +842,8 @@ function SettingsForm({
         </dl>
       </section>
 
+      <SystemStatusCard />
+
       <div className="settings-savebar">
         {saveError ? (
           <span className="settings-savebar__status settings-savebar__status--error" role="alert">
@@ -763,6 +870,49 @@ function SettingsForm({
         </Button>
       </div>
     </>
+  );
+}
+
+/** The card that answers "is my machine ready" before a bug report. */
+function SystemStatusCard() {
+  const status = useQuery({
+    queryKey: ["system-status"],
+    queryFn: systemStatus,
+    staleTime: 60_000,
+  });
+
+  return (
+    <section className="card settings-section" id="status">
+      <div className="card__title">Состояние</div>
+      {status.isPending ? <LoadingState label="Проверяем окружение…" /> : null}
+      {status.isError ? <ErrorState error={status.error} /> : null}
+      {status.data ? (
+        <dl className="paths">
+          <div className="paths__row">
+            <dt>Mojang API</dt>
+            <dd className={status.data.mojang_reachable ? "status-ok" : "status-bad"}>
+              {status.data.mojang_reachable ? "Доступен" : "Недоступен"}
+            </dd>
+          </div>
+          <div className="paths__row">
+            <dt>Java</dt>
+            <dd className="mono selectable">{status.data.java ?? "Не найден"}</dd>
+          </div>
+          <div className="paths__row">
+            <dt>Версий установлено</dt>
+            <dd>{status.data.installed_versions}</dd>
+          </div>
+          <div className="paths__row">
+            <dt>Лаунчер</dt>
+            <dd>{status.data.launcher_version}</dd>
+          </div>
+          <div className="paths__row">
+            <dt>Данные</dt>
+            <dd className="mono selectable">{status.data.data_dir}</dd>
+          </div>
+        </dl>
+      ) : null}
+    </section>
   );
 }
 

@@ -6,7 +6,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { Button } from "../components/Button";
-import { checkForUpdate, installUpdate, toCommandError } from "../ipc/client";
+import { checkForUpdate, downloadUpdate, installUpdate, toCommandError } from "../ipc/client";
 import { queryKeys } from "../ipc/queries";
 
 export function Updates() {
@@ -17,11 +17,19 @@ export function Updates() {
   });
 
   const install = useMutation({
-    mutationFn: () => installUpdate(check.data?.raw_json),
+    mutationFn: async () => {
+      const rawJson = check.data?.raw_json;
+      if (rawJson === null || rawJson === undefined) {
+        throw new Error("the update offer is no longer available");
+      }
+      await downloadUpdate(rawJson);
+      await installUpdate();
+    },
   });
 
   const update = check.data;
-  const available = update?.available === true && update.raw_json !== null;
+  const available =
+    update?.available === true && update.raw_json !== null && update.raw_json !== undefined;
 
   return (
     <section className="card">
