@@ -102,7 +102,7 @@ varying float vAlpha;
 
 void main() {
   float d = length(gl_PointCoord - vec2(0.5));
-  float a = smoothstep(0.5, 0.06, d);
+  float a = pow(smoothstep(0.5, 0.06, d), 1.35);
   if (a < 0.01) discard;
   gl_FragColor = vec4(vColor, a * vAlpha * uOpacity);
   #include <tonemapping_fragment>
@@ -183,14 +183,21 @@ export function createParticleField(options: ParticleOptions): ParticleField {
 }
 
 export function createGlowTexture() {
-  const size = 32;
+  // 128px + per-pixel dither: at 32px the radial falloff banded into visible
+  // concentric rings once a sprite stretched it over the portal glow.
+  const size = 128;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const dx = ((x + 0.5) / size) * 2 - 1;
       const dy = ((y + 0.5) / size) * 2 - 1;
       const distance = Math.min(1, Math.hypot(dx, dy));
-      const alpha = Math.pow(1 - distance, 2.2) * 255;
+      const dither =
+        ((((x * 374761393 + y * 668265263) >>> 0) % 7) - 3) * (1 - distance);
+      const alpha = Math.max(
+        0,
+        Math.min(255, Math.pow(1 - distance, 2.2) * 255 + dither),
+      );
       const offset = (y * size + x) * 4;
       pixels[offset] = 255;
       pixels[offset + 1] = 255;

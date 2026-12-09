@@ -1,16 +1,17 @@
 {
   "name": "@minlaucher/site",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.0-beta",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build && node scripts/copy-public-assets.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/copy-public-assets.mjs && node scripts/prerender.mjs",
     "typecheck": "tsc --noEmit",
     "start": "node server.mjs",
     "test": "vitest run src && node --test server.test.mjs"
   },
   "dependencies": {
+    "@minlauncher/activity-progress": "*",
     "@supabase/supabase-js": "2.99.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

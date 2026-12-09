@@ -12,14 +12,19 @@ const siteScene: SceneSource = {
   posters: scenePostersSite,
 };
 
-export type SiteDioramaProps = Omit<DioramaProps, "mode">;
+export type SiteDioramaProps = DioramaProps;
 
-export function SiteDiorama({ variant, motion, className }: SiteDioramaProps) {
+export function SiteDiorama({
+  variant,
+  motion,
+  mode = "site",
+  className,
+}: SiteDioramaProps) {
   return (
     <DioramaCore
       variant={variant}
       motion={motion}
-      mode="site"
+      mode={mode}
       className={className}
       scene={siteScene}
     />

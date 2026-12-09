@@ -76,6 +76,13 @@ describe("site diorama entry", () => {
     );
   });
 
+  it("loads the same site scene with the launcher's frame budget", async () => {
+    render(<SiteDiorama variant="portal" mode="launcher" />);
+    await waitFor(() => expect(handles).toHaveLength(1), { timeout: 5_000 });
+    expect(runtime.mount.mock.calls[0]![4]).toBe("launcher");
+    expect(runtime.mount.mock.calls[0]![2]).toBe(30);
+  }, 10_000);
+
   it("drops to the compact frame budget when the viewport narrows", async () => {
     const compactMedia = {
       matches: false,

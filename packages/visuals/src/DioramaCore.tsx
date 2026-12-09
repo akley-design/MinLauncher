@@ -121,41 +121,47 @@ export function DioramaCore({
       return;
     let cancelled = false,
       handle: SceneHandle | undefined;
-    // Give the interface its first paint before fetching the renderer.
-    const timer = window.setTimeout(() => {
-      void scene
-        .load()
-        .then(({ mountScene }) => {
-          if (cancelled) return;
-          handle = mountScene(
-            element,
-            variant,
-            mode === "launcher" || compact ? 30 : 60,
-            () => {
-              if (!cancelled) {
-                setFailed(true);
-                setRendered(false);
-              }
-            },
-            mode,
-            () => {
-              if (!cancelled) setRendered(true);
-            },
-          );
-          handle.setRunning(true);
-          if (mode === "launcher") setRendered(true);
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            console.warn("MinLauncher diorama unavailable", error);
-            setFailed(true);
-          }
-        });
-    }, 160);
+    // Keep the launcher renderer off the path that makes Play usable; the
+    // poster is visible while its much larger WebGL bundle is deferred.
+    const timer = window.setTimeout(
+      () => {
+        void scene
+          .load()
+          .then(({ mountScene }) => {
+            if (cancelled) return;
+            handle = mountScene(
+              element,
+              variant,
+              mode === "launcher" || compact ? 30 : 60,
+              () => {
+                if (!cancelled) {
+                  setFailed(true);
+                  setRendered(false);
+                }
+              },
+              mode,
+              () => {
+                if (!cancelled) setRendered(true);
+              },
+            );
+            handle.setRunning(true);
+            if (mode === "launcher") setRendered(true);
+          })
+          .catch((error: unknown) => {
+            if (!cancelled) {
+              console.warn("MinLauncher diorama unavailable", error);
+              setFailed(true);
+            }
+          });
+      },
+      mode === "launcher" ? 4_000 : 160,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      handle?.dispose();
+      const mounted = handle;
+      handle = undefined;
+      mounted?.dispose();
       setRendered(false);
     };
   }, [owns, enabled, variant, mode, compact, scene]);

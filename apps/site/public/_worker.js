@@ -1,5 +1,13 @@
-const RELEASE_AT = Date.parse("2026-10-27T22:04:21.000Z");
-const INSTALLER_PATH = "/MinLauncher_0.1.1-beta_x64-setup.exe";
+const RELEASE_AT = Date.parse("2026-11-25T00:00:00.000Z");
+const INSTALLER_PATH = "/MinLauncher_0.4.0-beta_x64-setup.exe";
+const LEGACY_INSTALLER_PATHS = new Set([
+  "/MinLauncher_0.3.1-beta_x64-setup.exe",
+  "/MinLauncher_0.3.0-beta_x64-setup.exe",
+  "/MinLauncher_0.2.0-beta_x64-setup.exe",
+  "/MinLauncher_0.1.1-beta_x64-setup.exe",
+  "/MinLauncher_0.1.1.0-alpha.beta_x64-setup.exe",
+  "/MinLauncher_0.1.2.0-alpha.beta_x64-setup.exe",
+]);
 
 export default {
   async fetch(request, env) {
@@ -16,6 +24,10 @@ export default {
           },
         },
       );
+    }
+
+    if (LEGACY_INSTALLER_PATHS.has(url.pathname)) {
+      return Response.redirect(new URL(INSTALLER_PATH, url), 302);
     }
 
     if (url.pathname === INSTALLER_PATH && Date.now() < RELEASE_AT) {

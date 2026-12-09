@@ -20,6 +20,7 @@ describe("site page identity", () => {
     const paths = [
       "/",
       "/features",
+      "/statistics",
       "/download",
       "/news",
       "/news/beta-0-1-1",
@@ -31,10 +32,11 @@ describe("site page identity", () => {
     );
     expect(pages[0]!.meta.canonical).toBe(`${SITE_ORIGIN}/`);
     expect(pages[1]!.meta.canonical).toBe(`${SITE_ORIGIN}/features`);
-    expect(pages[2]!.meta.canonical).toBe(`${SITE_ORIGIN}/download`);
-    expect(pages[3]!.meta.canonical).toBe(`${SITE_ORIGIN}/news`);
-    expect(pages[4]!.meta.canonical).toBe(`${SITE_ORIGIN}/news/beta-0-1-1`);
-    expect(pages[4]!.meta.ogType).toBe("article");
+    expect(pages[2]!.meta.canonical).toBe(`${SITE_ORIGIN}/statistics`);
+    expect(pages[3]!.meta.canonical).toBe(`${SITE_ORIGIN}/download`);
+    expect(pages[4]!.meta.canonical).toBe(`${SITE_ORIGIN}/news`);
+    expect(pages[5]!.meta.canonical).toBe(`${SITE_ORIGIN}/news/beta-0-1-1`);
+    expect(pages[5]!.meta.ogType).toBe("article");
     for (const page of pages) expect(page.meta.noindex).toBeFalsy();
   });
 
@@ -74,9 +76,9 @@ describe("site page identity", () => {
     view.rerender(<PageMeta meta={privatePage.meta} />);
     expect(document.title).toBe(privatePage.meta.title);
     expect(document.querySelector('link[rel="canonical"]')).toBeNull();
-    expect(document.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content).toBe(
-      "noindex, nofollow",
-    );
+    expect(
+      document.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content,
+    ).toBe("noindex, nofollow");
     expect(document.querySelectorAll('meta[name="description"]')).toHaveLength(
       1,
     );

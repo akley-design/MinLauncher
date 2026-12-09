@@ -1,4 +1,4 @@
-import { Mesh, PlaneGeometry } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from "three";
 import {
   addCrystalCluster,
   addGrassTuft,
@@ -97,16 +97,48 @@ export function buildPortal(ctx: SceneBuilder) {
   }
 
   const pool = ctx.pool("#9a4cff", [0, 0.36, 0.45], 2.2, 0.32);
-  const glow = ctx.glow("#b25dff", [0, 1.25, 0.35], 2.2, 0.28);
-  const mist = ctx.glow("#8f43e8", [0, 1.9, -0.15], 3, 0.05);
+  const glow = ctx.glow("#b25dff", [0, 1.3, 0.3], 1.35, 0.28);
   const light = ctx.light("#b45cff", 3.4, 6, [0, 1.4, 0.55]);
   ctx.movers.push((time) => {
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.9);
     const surge = Math.pow(Math.max(0, Math.sin(time * 0.31)), 8);
     light.intensity = 2.9 + pulse * 0.9 + surge * 1.8;
-    glow.material.opacity = 0.2 + pulse * 0.14 + surge * 0.12;
+    glow.material.opacity = 0.14 + pulse * 0.08 + surge * 0.08;
     pool.material.opacity = 0.25 + pulse * 0.1 + surge * 0.08;
-    mist.material.opacity = 0.035 + pulse * 0.03;
+  });
+
+  // Slow orbit of sparks around the portal mouth: a quiet ring of life that
+  // stays inside the frame instead of a static halo disc behind it.
+  const sparkGeometry = new BoxGeometry(0.045, 0.045, 0.045);
+  const sparkMaterial = new MeshBasicMaterial({
+    color: "#e2b8ff",
+    transparent: true,
+    opacity: 0.85,
+    toneMapped: false,
+  });
+  ctx.resources.add(sparkGeometry);
+  ctx.resources.add(sparkMaterial);
+  const sparkRing = new Group();
+  sparkRing.position.set(0, 4 * S, 0.4);
+  ctx.group.add(sparkRing);
+  const sparks: Mesh[] = [];
+  for (let i = 0; i < 12; i++) {
+    const spark = new Mesh(sparkGeometry, sparkMaterial);
+    const angle = (i / 12) * Math.PI * 2;
+    spark.position.set(Math.cos(angle) * 0.84, Math.sin(angle) * 1.14, 0);
+    sparkRing.add(spark);
+    sparks.push(spark);
+  }
+  ctx.movers.push((time) => {
+    sparkRing.position.y = 4 * S + Math.sin(time * 0.6) * 0.03;
+    sparkMaterial.opacity = 0.62 + Math.sin(time * 0.9) * 0.18;
+    sparks.forEach((spark, i) => {
+      const angle = (i / sparks.length) * Math.PI * 2 + time * 0.14;
+      spark.position.set(Math.cos(angle) * 0.62, Math.sin(angle) * 1.14, 0);
+      spark.rotation.y = time * 1.4 + i;
+      const s = 0.75 + Math.sin(time * 2.1 + i * 1.7) * 0.3;
+      spark.scale.setScalar(s);
+    });
   });
 
   ctx.particles({

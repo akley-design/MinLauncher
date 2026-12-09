@@ -144,15 +144,15 @@ export function buildIsland(ctx: SceneBuilder) {
   });
 
   ctx.particles({
-    count: 16,
+    count: 22,
     motion: "smoke",
     colors: ["#c8cec0", "#b6c0b1", "#d7dcd1"],
     origin: cottage.smoke,
     spread: [0.12, 0.1, 0.12],
-    size: 16,
+    size: 11,
     sizeJitter: 0.6,
     speed: 0.055,
-    opacity: 0.3,
+    opacity: 0.2,
   });
 
   addOak(ctx, 5, -3, 1, "large");

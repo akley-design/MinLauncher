@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Sprite } from "three";
 
 const state = vi.hoisted(() => ({
   failRender: false,
   dispose: vi.fn(),
+  dfgTexture: null as {
+    isDataTexture: boolean;
+    name: string;
+    dispose: () => void;
+  } | null,
   lose: vi.fn(),
   disconnect: vi.fn(),
 }));
@@ -20,6 +26,13 @@ vi.mock("three", async () => {
         needsUpdate: false,
       };
       capabilities = { getMaxAnisotropy: () => 4 };
+      properties = {
+        get: () => ({
+          uniforms: state.dfgTexture
+            ? { dfgLUT: { value: state.dfgTexture } }
+            : {},
+        }),
+      };
       outputColorSpace = "";
       toneMapping = 0;
       toneMappingExposure = 1;
@@ -40,6 +53,7 @@ import { mountScene } from "./runtime-site";
 
 beforeEach(() => {
   state.failRender = false;
+  state.dfgTexture = null;
   state.dispose.mockClear();
   state.lose.mockClear();
   state.disconnect.mockClear();
@@ -91,6 +105,51 @@ describe("site renderer resources", () => {
     expect(element.querySelector("canvas")).toBeNull();
     expect(state.dispose).toHaveBeenCalledOnce();
     expect(state.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("releases the frame-loop reference after disposal", () => {
+    let nextFrame = 0;
+    const requestFrame = vi.fn(
+      (_callback: FrameRequestCallback) => ++nextFrame,
+    );
+    const cancelFrame = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", requestFrame);
+    vi.stubGlobal("cancelAnimationFrame", cancelFrame);
+
+    const handle = mountScene(host(), "island", 30, vi.fn());
+    handle.setRunning(true);
+    expect(requestFrame).toHaveBeenCalledOnce();
+
+    handle.dispose();
+    handle.setRunning(true);
+
+    expect(cancelFrame).toHaveBeenCalledOnce();
+    expect(requestFrame).toHaveBeenCalledOnce();
+  });
+
+  it("disposes the shared sprite geometry on scene teardown", () => {
+    const spriteGeometry = new Sprite().geometry;
+    const disposeGeometry = vi.spyOn(spriteGeometry, "dispose");
+    const handle = mountScene(host(), "island", 30, vi.fn());
+
+    handle.dispose();
+
+    expect(disposeGeometry).toHaveBeenCalledOnce();
+    disposeGeometry.mockRestore();
+  });
+
+  it("disposes Three.js's shared DFG LUT on renderer teardown", () => {
+    const disposeDfgTexture = vi.fn();
+    state.dfgTexture = {
+      isDataTexture: true,
+      name: "DFG_LUT",
+      dispose: disposeDfgTexture,
+    };
+    const handle = mountScene(host(), "island", 30, vi.fn());
+
+    handle.dispose();
+
+    expect(disposeDfgTexture).toHaveBeenCalledOnce();
   });
 
   it("builds and starts every site scene", () => {

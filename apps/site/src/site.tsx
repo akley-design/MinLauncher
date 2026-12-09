@@ -31,6 +31,18 @@ import {
   sceneWidesSite,
 } from "@minlauncher/visuals/site";
 import { supabase } from "./supabase";
+import {
+  formatActivityDuration,
+  useActivityProgress,
+  type ActivityStatus,
+} from "@minlauncher/activity-progress";
+import { TelegramLinkCard } from "./telegram-link";
+import { BetaRequestCard } from "./beta-request";
+import {
+  formatUtcDay,
+  normalizeGameStats,
+  type GameStatsResponse,
+} from "./statistics";
 
 function Icon({
   name,
@@ -190,6 +202,7 @@ function Header({
 
   const links = [
     { href: "/features", label: "Возможности" },
+    { href: "/statistics", label: "Статистика" },
     { href: "/download", label: "Скачать" },
     { href: "/news", label: "Журнал" },
   ];
@@ -346,14 +359,14 @@ function HomePage() {
             <i /> Лаунчер для Minecraft Java
           </span>
           <h1>
-            Твой
+            <span className="hero__title-prefix">Лаунчер для</span>
             <br />
             <em>Minecraft</em>
             <span className="title-dot">.</span>
           </h1>
           <p className="hero__summary">
-            Выбирай версию Minecraft, создавай сборки
-            <br />и сохраняй настройки для каждой из них.
+            Выбирай версию Minecraft Java, создавай сборки и храни настройки
+            каждой из них.
           </p>
           <div className="hero__actions">
             <PrimaryLink href="/download">Скачать для Windows</PrimaryLink>
@@ -361,12 +374,11 @@ function HomePage() {
               Посмотреть интерфейс <span>↓</span>
             </a>
           </div>
-          <span className="hero__caption">Настрой Minecraft под себя</span>
         </div>
         <div className="hero__world">
           <SiteDiorama variant="island" />
           <div className="world-caption">
-            <span>Вот идея что можно построить!</span>
+            <span>Мир Minecraft</span>
             <span>Minecraft Java</span>
           </div>
         </div>
@@ -398,7 +410,7 @@ function HomePage() {
             alt="Интерфейс MinLauncher: выбор версии Minecraft и запуск игры"
             loading="lazy"
           />
-          <figcaption>Игра, версии и настройки — в одном окне.</figcaption>
+          <figcaption>Версии, профили и настройки в одном окне.</figcaption>
         </figure>
       </section>
       <section className="feature-story section-wrap">
@@ -433,7 +445,7 @@ function HomePage() {
             <span>03</span>
             <div>
               <h3>Повторное использование файлов</h3>
-              <p>Уже загруженные библиотеки и ресурсы используются повторно.</p>
+              <p>Переиспользуй уже загруженные библиотеки и ресурсы.</p>
             </div>
           </div>
           <a className="text-link" href="/features">
@@ -471,6 +483,260 @@ function HomePage() {
         <PrimaryLink href="/download">Скачать MinLauncher</PrimaryLink>
       </section>
     </>
+  );
+}
+
+export function StatisticsPage() {
+  const [stats, setStats] = useState<GameStatsResponse | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [activeDay, setActiveDay] = useState<number | null>(null);
+  // The load that is allowed to write its result. A retry that starts
+  // while an older one is still in flight takes the pen away from it, so
+  // a slow first answer never overwrites a newer one.
+  const loadRun = useRef(0);
+
+  const loadStats = useCallback(async () => {
+    const run = ++loadRun.current;
+    setLoading(true);
+    setError("");
+    const url = import.meta.env.VITE_SUPABASE_URL?.trim();
+    const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+    if (!url || !key) {
+      setError("Статистика пока недоступна.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const response = await fetch(
+        `${url.replace(/\/$/, "")}/functions/v1/minlauncher-game-stats`,
+        {
+          headers: { apikey: key },
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (run !== loadRun.current) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setStats(normalizeGameStats(await response.json()));
+    } catch {
+      if (run !== loadRun.current) return;
+      setError(
+        "Не удалось загрузить статистику. Проверь подключение и попробуй ещё раз.",
+      );
+    } finally {
+      if (run === loadRun.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  const days = stats?.days ?? [];
+  const maxCount = Math.max(1, ...days.map((day) => day.unique_installs));
+  const total = days.reduce((sum, day) => sum + day.unique_installs, 0);
+  const peak = days.reduce<GameStatsResponse["days"][number] | null>(
+    (best, day) =>
+      !best || day.unique_installs > best.unique_installs ? day : best,
+    null,
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const showChart = Boolean(stats?.has_data);
+
+  return (
+    <section className="page statistics-page">
+      <header className="statistics-heading section-wrap">
+        <div className="page-kicker">
+          <span className="eyebrow">
+            <i /> Данные сообщества
+          </span>
+          <span className="page-index">ACTIVITY / 30 DAYS · UTC</span>
+        </div>
+        <div className="statistics-heading__grid">
+          <h1 className="page-display page-enter">
+            Пульс
+            <br />
+            <em>сообщества.</em>
+          </h1>
+          <p className="page-lede page-enter">
+            Уникальные установки, запускавшие игру · UTC
+          </p>
+        </div>
+      </header>
+
+      <div className="statistics-layout section-wrap">
+        <div className="statistics-summary" aria-label="Сводка за 30 дней">
+          <div>
+            <span>За 30 дней</span>
+            <strong>{showChart ? total.toLocaleString("ru-RU") : "—"}</strong>
+          </div>
+          <div>
+            <span>Пиковый день</span>
+            <strong>
+              {showChart && peak
+                ? peak.unique_installs.toLocaleString("ru-RU")
+                : "—"}
+            </strong>
+          </div>
+          <div>
+            <span>Период</span>
+            <strong>30 дней</strong>
+          </div>
+        </div>
+
+        <section
+          className="statistics-chart-card"
+          aria-labelledby="statistics-chart-title"
+        >
+          <div className="statistics-chart-card__heading">
+            <div>
+              <span className="eyebrow">АКТИВНОСТЬ ПО ДНЯМ</span>
+              <h2 id="statistics-chart-title">Запуски игры</h2>
+            </div>
+            <span className="statistics-chart-card__unit">
+              уникальные установки / день
+            </span>
+          </div>
+          {loading ? (
+            <div className="statistics-state" role="status">
+              Загружаем статистику…
+            </div>
+          ) : error ? (
+            <div
+              className="statistics-state statistics-state--error"
+              role="alert"
+            >
+              <p>{error}</p>
+              <button type="button" onClick={() => void loadStats()}>
+                Повторить
+              </button>
+            </div>
+          ) : !showChart ? (
+            <div className="statistics-state">
+              <strong>Пока нет данных</strong>
+              <p>
+                График появится, когда игроки разрешат анонимный сбор статистики
+                и запустят игру.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div
+                className="statistics-chart-scroll"
+                role="region"
+                aria-label="График за последние 30 дней, можно прокручивать по датам"
+              >
+                <svg
+                  className="statistics-chart"
+                  viewBox="0 0 900 330"
+                  role="group"
+                  aria-label="Количество уникальных установок по дням за последние 30 дней"
+                >
+                  {[0, 1, 2, 3].map((line) => {
+                    const y = 252 - line * 70;
+                    const label = Math.round((maxCount * line) / 3);
+                    return (
+                      <g key={line} className="statistics-chart__grid">
+                        <line x1="56" x2="884" y1={y} y2={y} />
+                        <text x="44" y={y + 4}>
+                          {label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {days.map((day, index) => {
+                    const x = 66 + index * 27;
+                    const height = Math.max(
+                      day.unique_installs > 0 ? 3 : 0,
+                      (day.unique_installs / maxCount) * 208,
+                    );
+                    const isActive = index === activeDay;
+                    const isToday = day.date === today;
+                    return (
+                      <g
+                        key={day.date}
+                        className={
+                          isActive
+                            ? "statistics-chart__bar statistics-chart__bar--active"
+                            : "statistics-chart__bar"
+                        }
+                      >
+                        <rect
+                          className="statistics-chart__hit"
+                          x={x}
+                          y="44"
+                          width="17"
+                          height="208"
+                          fill="transparent"
+                          role="img"
+                          tabIndex={0}
+                          aria-label={`${formatUtcDay(day.date)}: ${day.unique_installs} уникальных установок${isToday ? ", сегодня, день ещё не завершён" : ""}`}
+                          onFocus={() => setActiveDay(index)}
+                          onBlur={() => setActiveDay(null)}
+                          onMouseEnter={() => setActiveDay(index)}
+                          onMouseLeave={() => setActiveDay(null)}
+                        />
+                        <rect
+                          className="statistics-chart__value"
+                          aria-hidden="true"
+                          x={x}
+                          y={252 - height}
+                          width="17"
+                          height={height}
+                          rx="4"
+                        />
+                        {(index % 5 === 0 || index === 29) && (
+                          <text
+                            className="statistics-chart__date"
+                            x={x + 8.5}
+                            y="280"
+                          >
+                            {formatUtcDay(day.date)}
+                          </text>
+                        )}
+                        {isToday && (
+                          <text
+                            className="statistics-chart__today"
+                            x={x + 8.5}
+                            y="306"
+                          >
+                            СЕГОДНЯ · НЕ ПОЛНЫЙ ДЕНЬ
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+              <div className="statistics-chart__tooltip" aria-live="polite">
+                {activeDay !== null && days[activeDay] ? (
+                  <>
+                    <strong>
+                      {formatUtcDay(days[activeDay].date, { year: "numeric" })}
+                    </strong>
+                    <span>
+                      {days[activeDay].unique_installs.toLocaleString("ru-RU")}{" "}
+                      уникальных установок
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Наведи курсор или перейди клавиатурой к столбцу, чтобы
+                    увидеть значение
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+
+        <p className="statistics-footnote">
+          Данные анонимны и считаются по случайным идентификаторам установок.
+          Это оценка активности, а не точное число людей. Дата и границы суток
+          указаны по UTC.
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -526,7 +792,7 @@ function FeaturesPage() {
               <dd>Windows</dd>
             </div>
             <div>
-              <dt>0.1.1</dt>
+              <dt>0.2</dt>
               <dd>beta</dd>
             </div>
           </dl>
@@ -587,10 +853,27 @@ function formatReleaseCountdown(milliseconds: number) {
   return `${days ? `${days}д ` : ""}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
 }
 
-function DownloadPage() {
+export function DownloadPage() {
   const [state, setState] = useState<DownloadState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [serverNow, setServerNow] = useState(Date.now());
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active) setSession(data.session);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        if (active) setSession(nextSession);
+      },
+    );
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setState({ kind: "loading" });
@@ -661,7 +944,7 @@ function DownloadPage() {
           Установи лаунчер, выбери версию Minecraft и настрой игровой профиль.
         </p>
       </header>
-      <div className="download-grid section-wrap">
+      <div className="download-grid download-grid--single section-wrap">
         <div className="release-console">
           <div className="release-console__head">
             <BrandMark />
@@ -767,10 +1050,16 @@ function DownloadPage() {
             </div>
           </div>
           <span className="download-footnote">
-            {state.kind === "ready" && state.release.beta
-              ? "MinLauncher 0.1.1-beta · Windows x64"
-              : "Скачивание с GitHub Releases"}
+            {state.kind === "ready"
+              ? "Единый установщик MinLauncher · Windows x64"
+              : "Проверка установщика Windows x64"}
           </span>
+          <BetaRequestCard
+            key={session?.user.id ?? "signed-out"}
+            client={supabase}
+            userId={session?.user.id ?? null}
+            signedIn={Boolean(session)}
+          />
         </div>
         <div className="download-stage page-art">
           <img
@@ -791,10 +1080,7 @@ function DownloadPage() {
         <article>
           <span className="eyebrow">Установщик</span>
           <h3>Windows x64</h3>
-          <p>
-            Один установщик для Windows. Ссылка ведёт на последний
-            опубликованный релиз.
-          </p>
+          <p>Одна бета-сборка MinLauncher и один установщик для Windows x64.</p>
         </article>
         <article>
           <span className="eyebrow">Проверка</span>
@@ -1062,6 +1348,7 @@ function AccountPage({
   session: Session | null;
   authLoading: boolean;
 }) {
+  const activity = useActivityProgress();
   const [name, setName] = useState("");
   const [channel, setChannel] = useState("stable");
   const [registeredNickname, setRegisteredNickname] = useState("");
@@ -1080,9 +1367,34 @@ function AccountPage({
   const [minecraftBusy, setMinecraftBusy] = useState(false);
   const [minecraftHandoffUrl, setMinecraftHandoffUrl] = useState("");
   const [minecraftError, setMinecraftError] = useState("");
+  // Whether the player has typed into the nickname field since the last
+  // session change. The profile arrives from the server a moment later,
+  // and an answer that lands after the first keystrokes must not wipe
+  // them out.
+  const nameEdited = useRef(false);
   const metadata = session?.user.user_metadata ?? {};
+  const activityStatusMessage: Record<ActivityStatus, string> = {
+    loading: "Загружаем сохранённый прогресс…",
+    signed_out: "Войдите в аккаунт, чтобы сохранять уровень.",
+    starting: "Проверяем активную сессию…",
+    active: "Время примерно засчитывается, пока вкладка открыта и в фокусе.",
+    paused: "Пауза: вкладка скрыта или окно не в фокусе.",
+    offline: "Нет связи с сервером. Время сейчас не начисляется.",
+    unavailable: "Прогресс сейчас недоступен.",
+  };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    if (params.get("error") || hash.get("error")) {
+      setError(
+        "Не удалось привязать провайдер. Возможно, он уже связан с другим аккаунтом. Попробуйте другой способ.",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    nameEdited.current = false;
     setName(String(metadata.display_name ?? metadata.full_name ?? ""));
     setChannel(String(metadata.release_channel ?? "stable"));
     if (supabase && session) {
@@ -1091,7 +1403,7 @@ function AccountPage({
         .then(({ data }) => {
           if (data?.profile?.nickname) {
             setRegisteredNickname(data.profile.nickname);
-            setName(data.profile.nickname);
+            if (!nameEdited.current) setName(data.profile.nickname);
           }
         });
     }
@@ -1269,6 +1581,27 @@ function AccountPage({
     }
   }
 
+  async function linkProvider(provider: "google" | "discord") {
+    if (!supabase) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { error: linkError } = await supabase.auth.linkIdentity({
+        provider,
+        options: { redirectTo: `${window.location.origin}/account/settings` },
+      });
+      if (linkError) throw linkError;
+    } catch {
+      setError(
+        "Не удалось привязать провайдер. Проверьте его настройки или попробуйте позже.",
+      );
+    } finally {
+      // When the redirect goes through, the page is gone before this runs;
+      // when it does not, the buttons have to come back.
+      setBusy(false);
+    }
+  }
+
   async function signOut() {
     if (!supabase) return;
     setBusy(true);
@@ -1382,7 +1715,10 @@ function AccountPage({
               maxLength={16}
               pattern={nicknamePatternSource}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                nameEdited.current = true;
+                setName(event.target.value);
+              }}
               placeholder="Например, Steve_1"
               autoComplete="nickname"
             />
@@ -1415,9 +1751,69 @@ function AccountPage({
             <span>АККАУНТ</span>
             <p>{session.user.email}</p>
             <small>
-              Почта используется для подтверждения аккаунта и восстановления
-              доступа.
+              Доступ восстанавливается через привязанный аккаунт Google или
+              Discord.
             </small>
+          </div>
+          <div
+            className="field field--email"
+            aria-label="Прогресс Атласа миров"
+          >
+            <span>АТЛАС МИРОВ</span>
+            <p>
+              Уровень {activity.progress?.level ?? "—"} / 50
+              {activity.progress
+                ? ` · ${formatActivityDuration(activity.progress.confirmedSeconds)} подтверждённой активности`
+                : ""}
+            </p>
+            {activity.progress?.currentReward ? (
+              <small>
+                Последняя награда: {activity.progress.currentReward.rewardLabel}
+              </small>
+            ) : null}
+            {activity.progress?.nextReward ? (
+              <small>
+                До уровня {activity.progress.nextLevel}:{" "}
+                {formatActivityDuration(activity.progress.secondsRemaining)} ·
+                награда: {activity.progress.nextReward.rewardLabel}
+              </small>
+            ) : activity.progress?.level === 50 ? (
+              <small>Все 50 уровней и косметические награды открыты.</small>
+            ) : null}
+            <small role="status" aria-live="polite">
+              {activityStatusMessage[activity.status]}
+            </small>
+          </div>
+          <TelegramLinkCard
+            key={session?.user.id ?? "signed-out"}
+            client={supabase}
+            userId={session?.user.id ?? null}
+            signedIn={Boolean(session)}
+            botUsername={import.meta.env.VITE_TELEGRAM_BOT_USERNAME}
+          />
+          <div className="field field--email">
+            <span>СПОСОБЫ ВХОДА</span>
+            <small>
+              Привяжите провайдер, прежде чем отказываться от входа по паролю.
+              Восстановление доступа выполняется у провайдера.
+            </small>
+            {(["google", "discord"] as const).map((provider) => {
+              const linked = session.user.identities?.some(
+                (identity) => identity.provider === provider,
+              );
+              return (
+                <button
+                  key={provider}
+                  className="button button--ghost"
+                  type="button"
+                  disabled={busy || linked}
+                  onClick={() => void linkProvider(provider)}
+                >
+                  {linked ? "Подключён" : "Привязать"}{" "}
+                  {provider === "google" ? "Google" : "Discord"}
+                </button>
+              );
+            })}
           </div>
           <div className="field field--email">
             <span>MINECRAFT JAVA</span>
@@ -1530,6 +1926,12 @@ function CallbackPage({
 
   const createHandoff = useCallback(async () => {
     if (!supabase || !session) return;
+    if (!session.user.email || !session.user.email_confirmed_at) {
+      setHandoffError(
+        "Для входа в лаунчер нужен подтверждённый email от провайдера. Попробуйте другой способ входа.",
+      );
+      return;
+    }
     setHandoffBusy(true);
     setHandoffError("");
     try {
@@ -1561,8 +1963,15 @@ function CallbackPage({
     }
     const params = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const authError =
+      params.get("error_code") ??
+      hash.get("error_code") ??
+      params.get("error") ??
+      hash.get("error");
     setError(
-      params.get("error_description") ?? hash.get("error_description") ?? "",
+      authError
+        ? "Не удалось подтвердить вход у провайдера. Попробуйте ещё раз или выберите другой способ входа."
+        : "",
     );
     if (!authLoading && session && startedFor.current !== session.user.id) {
       startedFor.current = session.user.id;
@@ -1721,13 +2130,10 @@ export function Site() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const pathname = useMemo(() => {
-    try {
-      return (
-        decodeURIComponent(window.location.pathname).replace(/\/+$/, "") || "/"
-      );
-    } catch {
-      return "/not-found";
-    }
+    // The path stays encoded here: `resolvePage` decodes it exactly once,
+    // and a path decoded twice (`%252F` → `%2F` → `/`) could fold two
+    // distinct addresses into one.
+    return window.location.pathname.replace(/\/+$/, "") || "/";
   }, []);
 
   useEffect(() => {
@@ -1773,6 +2179,7 @@ export function Site() {
   let content: ReactNode;
   if (resolved.page === "home") content = <HomePage />;
   else if (resolved.page === "features") content = <FeaturesPage />;
+  else if (resolved.page === "statistics") content = <StatisticsPage />;
   else if (resolved.page === "download") content = <DownloadPage />;
   else if (resolved.page === "news") content = <NewsPage />;
   else if (resolved.page === "article")

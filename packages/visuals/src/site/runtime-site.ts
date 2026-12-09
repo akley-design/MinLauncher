@@ -12,6 +12,7 @@ import {
   PointLight,
   RGBAFormat,
   SRGBColorSpace,
+  Sprite,
   Scene,
   UnsignedByteType,
   Vector3,
@@ -21,6 +22,7 @@ import { createFrameLoop } from "../frame-loop";
 import { clamp, easeOutCubic } from "./motion";
 import { buildSiteWorld } from "./world";
 import type { DioramaVariant } from "../types";
+import type { Texture } from "three";
 
 export interface SceneHandle {
   setRunning: (running: boolean) => void;
@@ -56,14 +58,19 @@ const PRESETS: Record<DioramaVariant, CameraPreset> = {
 };
 
 function createContactShadow() {
-  const size = 128;
+  // 256px + dither, same anti-banding fix as the glow texture.
+  const size = 256;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const dx = ((x + 0.5) / size) * 2 - 1;
       const dy = ((y + 0.5) / size) * 2 - 1;
       const distance = Math.min(1, Math.hypot(dx, dy));
-      const alpha = Math.pow(1 - distance, 1.4) * 0.5 * 255;
+      const dither = (((x * 374761393 + y * 668265263) >>> 0) % 17) - 8;
+      const alpha = Math.max(
+        0,
+        Math.min(255, Math.pow(1 - distance, 2.0) * 0.5 * 255 + dither),
+      );
       const offset = (y * size + x) * 4;
       pixels[offset] = 12;
       pixels[offset + 1] = 16;
@@ -82,6 +89,28 @@ function createContactShadow() {
   texture.colorSpace = SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
+}
+
+function disposeSharedDfgLut(scene: Scene, renderer: WebGLRenderer) {
+  // Three.js caches DFG_LUT at module scope; dispose its GPU cache so it does
+  // not keep the per-renderer WebGLTexture and context alive after teardown.
+  const textures = new Set<Texture>();
+  scene.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const materials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+    for (const material of materials) {
+      const properties = renderer.properties.get(material) as
+        { uniforms?: { dfgLUT?: { value?: unknown } } } | undefined;
+      const texture = properties?.uniforms?.dfgLUT?.value as
+        (Texture & { isDataTexture?: boolean }) | undefined;
+      if (texture?.isDataTexture && texture.name === "DFG_LUT") {
+        textures.add(texture);
+      }
+    }
+  });
+  for (const texture of textures) texture.dispose();
 }
 
 export function mountScene(
@@ -106,10 +135,11 @@ export function mountScene(
     },
   ];
   let disposed = false;
+  let loop: ReturnType<typeof createFrameLoop> | null = null;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    for (const cleanup of cleanups.reverse()) {
+    for (const cleanup of cleanups.splice(0).reverse()) {
       try {
         cleanup();
       } catch (error) {
@@ -121,7 +151,7 @@ export function mountScene(
   try {
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.03;
+    renderer.toneMappingExposure = 1.06;
     renderer.setClearColor(0x141716, 0);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
@@ -133,6 +163,14 @@ export function mountScene(
       renderer.capabilities.getMaxAnisotropy(),
     );
     cleanups.push(() => world.dispose());
+    cleanups.push(() => disposeSharedDfgLut(scene, renderer));
+    cleanups.push(() => {
+      const geometries = new Set<Sprite["geometry"]>();
+      world.group.traverse((object) => {
+        if (object instanceof Sprite) geometries.add(object.geometry);
+      });
+      for (const geometry of geometries) geometry.dispose();
+    });
     scene.add(world.group);
 
     const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
@@ -140,7 +178,7 @@ export function mountScene(
     camera.position.set(...preset.position);
     camera.lookAt(target);
 
-    const ambient = new HemisphereLight("#e7ead9", "#4b4a3d", 0.8);
+    const ambient = new HemisphereLight("#e7ead9", "#4b4a3d", 0.88);
     scene.add(ambient);
     const sun = new DirectionalLight("#ffe4bb", 3);
     sun.position.set(-4.5, 8.5, 5.5);
@@ -156,9 +194,10 @@ export function mountScene(
     });
     sun.shadow.normalBias = 0.022;
     sun.shadow.bias = -0.0003;
+    sun.shadow.radius = 4;
     scene.add(sun);
     cleanups.push(() => sun.shadow.dispose());
-    const rim = new DirectionalLight("#9fd0bb", 0.85);
+    const rim = new DirectionalLight("#9fd0bb", 1.0);
     rim.position.set(5, 4, -6);
     scene.add(rim);
     const bounce = new DirectionalLight("#a7b8aa", 0.45);
@@ -182,7 +221,7 @@ export function mountScene(
     scene.add(accent);
 
     const shadowTexture = createContactShadow();
-    const shadowGeometry = new PlaneGeometry(8.8, 7.8);
+    const shadowGeometry = new PlaneGeometry(7.8, 6.9);
     const shadowMaterial = new MeshBasicMaterial({
       map: shadowTexture,
       transparent: true,
@@ -266,7 +305,7 @@ export function mountScene(
     };
 
     renderer.compile(scene, camera);
-    const loop = createFrameLoop({
+    loop = createFrameLoop({
       fps,
       render,
       simplify() {
@@ -277,7 +316,10 @@ export function mountScene(
       },
       fallback: onFallback,
     });
-    cleanups.push(() => loop.stop());
+    cleanups.push(() => {
+      loop?.stop();
+      loop = null;
+    });
 
     const pointer = (event: PointerEvent) => {
       const bounds = host.getBoundingClientRect();
@@ -290,7 +332,7 @@ export function mountScene(
     };
     const lost = (event: Event) => {
       event.preventDefault();
-      loop.stop();
+      loop?.stop();
       onFallback();
     };
     host.addEventListener("pointermove", pointer);
@@ -309,7 +351,7 @@ export function mountScene(
 
     return {
       setRunning(running: boolean) {
-        if (!disposed) {
+        if (!disposed && loop) {
           if (running) loop.start();
           else loop.stop();
         }

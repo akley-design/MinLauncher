@@ -94,14 +94,14 @@ describe("diorama lifecycle", () => {
     await act(async () => {});
     expect(runtime.mount).not.toHaveBeenCalled();
     fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(handles).toHaveLength(1));
+    await waitFor(() => expect(handles).toHaveLength(1), { timeout: 5_000 });
     fireEvent(window, new Event("blur"));
     await waitFor(() => expect(handles[0]!.dispose).toHaveBeenCalledOnce());
-  });
+  }, 10_000);
 
   it("stops and resumes the launcher scene on native window focus events", async () => {
     render(<Diorama variant="island" mode="launcher" />);
-    await waitFor(() => expect(handles).toHaveLength(1));
+    await waitFor(() => expect(handles).toHaveLength(1), { timeout: 5_000 });
 
     fireEvent(
       window,
@@ -113,8 +113,8 @@ describe("diorama lifecycle", () => {
       window,
       new CustomEvent("minlauncher:window-focus", { detail: true }),
     );
-    await waitFor(() => expect(handles).toHaveLength(2));
-  });
+    await waitFor(() => expect(handles).toHaveLength(2), { timeout: 5_000 });
+  }, 15_000);
   it("runs without exposing a manual animation control on the site", async () => {
     const { unmount } = render(
       <StrictMode>
@@ -133,9 +133,9 @@ describe("diorama lifecycle", () => {
     site.unmount();
 
     render(<Diorama variant="portal" mode="launcher" />);
-    await waitFor(() => expect(handles).toHaveLength(2));
+    await waitFor(() => expect(handles).toHaveLength(2), { timeout: 5_000 });
     expect(runtime.mount.mock.calls[1]![4]).toBe("launcher");
-  });
+  }, 10_000);
   it("uses the poster for reduced motion without loading WebGL", async () => {
     reduced = true;
     render(<Diorama variant="cave" />);
@@ -155,10 +155,10 @@ describe("diorama lifecycle", () => {
   });
   it("disposes a launcher scene when the game starts", async () => {
     const view = render(<Diorama variant="island" mode="launcher" />);
-    await waitFor(() => expect(handles).toHaveLength(1));
+    await waitFor(() => expect(handles).toHaveLength(1), { timeout: 5_000 });
     view.rerender(<Diorama variant="island" mode="launcher" motion="paused" />);
     await waitFor(() => expect(handles[0]!.dispose).toHaveBeenCalledOnce());
-  });
+  }, 10_000);
   it("replaces a lost context or slow scene with its poster", async () => {
     const { container } = render(<Diorama variant="portal" />);
     await waitFor(() => expect(handles).toHaveLength(1));

@@ -1,6 +1,6 @@
 import {
   AdditiveBlending,
-  ConeGeometry,
+  BoxGeometry,
   CylinderGeometry,
   DoubleSide,
   Group,
@@ -791,32 +791,49 @@ export function addCrystalCluster(
   z: number,
   scale = 1,
 ) {
-  const material = new MeshStandardMaterial({
-    color: "#2f9e87",
-    emissive: "#1a5f55",
-    emissiveIntensity: 0.25,
-    roughness: 0.62,
-    metalness: 0.04,
-    flatShading: true,
+  const tierMaterials = ["#2f9e87", "#3cb89b", "#8ff0d4"].map((color) => {
+    const material = new MeshStandardMaterial({
+      color,
+      emissive: "#1a5f55",
+      emissiveIntensity: 0.25,
+      roughness: 0.62,
+      metalness: 0.04,
+    });
+    ctx.resources.add(material);
+    return material;
   });
-  ctx.resources.add(material);
   const group = new Group();
   group.position.set(x, y, z);
   ctx.group.add(group);
 
+  // Tapered voxel stacks instead of smooth cones: they share the block grid
+  // with the rest of the diorama and read as crystal growth, not pyramids.
   const shards: Array<[number, number, number, number, number]> = [
-    [0, 0, 0.36, 0.95, 0.1],
-    [-0.26, 0.1, 0.26, 0.68, -0.3],
-    [0.28, -0.06, 0.2, 0.55, 0.4],
-    [0.06, 0.24, 0.16, 0.42, 0.18],
+    [0, 0, 1, 0.05, 0],
+    [-0.24, 0.08, 0.72, -0.26, 0.4],
+    [0.26, -0.05, 0.58, 0.3, -0.35],
+    [0.05, 0.22, 0.45, 0.16, 0.2],
   ];
-  for (const [dx, dz, radius, height, tilt] of shards) {
-    const geometry = new ConeGeometry(radius * scale, height * scale, 5);
-    ctx.resources.add(geometry);
-    const mesh = new Mesh(geometry, material);
-    mesh.position.set(dx * scale, (height * scale) / 2, dz * scale);
-    mesh.rotation.z = tilt;
-    group.add(mesh);
+  const tierWidths = [0.3, 0.2, 0.1];
+  const tierHeights = [0.52, 0.42, 0.34];
+  for (const [dx, dz, shardScale, tilt, turn] of shards) {
+    const shard = new Group();
+    shard.position.set(dx * scale, 0, dz * scale);
+    shard.rotation.set(0, turn, tilt);
+    group.add(shard);
+    let baseY = 0;
+    tierWidths.forEach((width, tier) => {
+      const w = width * scale * shardScale;
+      const h = tierHeights[tier]! * scale * shardScale;
+      const geometry = new BoxGeometry(w, h, w);
+      ctx.resources.add(geometry);
+      const mesh = new Mesh(geometry, tierMaterials[tier]!);
+      mesh.position.y = baseY + h / 2;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      shard.add(mesh);
+      baseY += h;
+    });
   }
 
   const glow = ctx.glow(
@@ -828,7 +845,9 @@ export function addCrystalCluster(
   const light = ctx.light("#6fe8c9", 0.85, 2.5, [x, y + 0.4 * scale, z]);
   ctx.movers.push((time) => {
     const pulse = 0.5 + 0.5 * Math.sin(time * 1.15 + x * 0.7);
-    material.emissiveIntensity = 0.25 + pulse * 0.2;
+    tierMaterials.forEach((tierMaterial, tier) => {
+      tierMaterial.emissiveIntensity = 0.25 + pulse * (0.2 - tier * 0.05);
+    });
     glow.material.opacity = 0.13 + pulse * 0.08;
     light.intensity = 0.5 + pulse * 0.25;
   });
@@ -858,7 +877,8 @@ export function addMineCart(
   });
   part.group.rotation.y = 0.08;
 
-  const wheelGeometry = new CylinderGeometry(0.16, 0.16, 0.1, 10);
+  const wheelRadius = 0.085;
+  const wheelGeometry = new CylinderGeometry(wheelRadius, wheelRadius, 0.055, 12);
   wheelGeometry.rotateZ(Math.PI / 2);
   ctx.resources.add(wheelGeometry);
   const wheelMaterial = new MeshStandardMaterial({
@@ -868,19 +888,22 @@ export function addMineCart(
   });
   ctx.resources.add(wheelMaterial);
   const wheels: Mesh[] = [];
-  for (const dx of [-0.22, 0.22]) {
-    for (const dz of [-0.12, 0.12]) {
+  // Rail centers sit at ±0.28 voxel (±0.095 world); wheel bottoms must meet
+  // the rail top (1.22 voxel) from the pivot at voxel center y=1.5.
+  for (const dx of [-0.095, 0.095]) {
+    for (const dz of [-0.13, 0.13]) {
       const wheel = new Mesh(wheelGeometry, wheelMaterial);
-      wheel.position.set(dx, -0.1, dz);
+      wheel.position.set(dx, -0.01, dz);
       wheel.castShadow = true;
       part.group.add(wheel);
       wheels.push(wheel);
     }
   }
   ctx.movers.push((time) => {
-    part.group.position.z = pivot[2] + Math.sin(time * 0.32) * 0.03;
+    const roll = Math.sin(time * 0.32) * 0.1;
+    part.group.position.z = pivot[2] + roll;
     part.group.rotation.x = Math.sin(time * 0.6) * 0.012;
-    for (const wheel of wheels) wheel.rotation.x = time * 0.5;
+    for (const wheel of wheels) wheel.rotation.x = roll / wheelRadius;
   });
   return part.group;
 }

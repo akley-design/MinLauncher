@@ -6,6 +6,7 @@ export type PageId =
   | "features"
   | "download"
   | "news"
+  | "statistics"
   | "article"
   | "account"
   | "settings"
@@ -57,9 +58,9 @@ export function resolvePage(pathname: string): ResolvedPage {
       page: "home",
       accent: "lime",
       meta: {
-        title: "MinLauncher · Твой Minecraft",
+        title: "MinLauncher: лаунчер для Minecraft Java на Windows",
         description:
-          "Версии Minecraft, отдельные сборки, настройки Java и результаты замеров в MinLauncher для Windows.",
+          "Скачайте MinLauncher для Minecraft Java на Windows: игровые профили, версии, моды и настройки Java в одном лаунчере.",
         canonical: `${SITE_ORIGIN}/`,
         ogType: "website",
       },
@@ -70,9 +71,9 @@ export function resolvePage(pathname: string): ResolvedPage {
       page: "features",
       accent: "copper",
       meta: {
-        title: "Возможности · MinLauncher",
+        title: "Возможности лаунчера Minecraft · MinLauncher",
         description:
-          "Игровые профили, Java и память, повторное использование файлов и замеры запуска.",
+          "Управляйте версиями Minecraft, игровыми профилями, Java и памятью в MinLauncher для Windows.",
         canonical: `${SITE_ORIGIN}/features`,
         ogType: "website",
       },
@@ -83,9 +84,9 @@ export function resolvePage(pathname: string): ResolvedPage {
       page: "download",
       accent: "violet",
       meta: {
-        title: "Скачать MinLauncher для Windows",
+        title: "Скачать лаунчер Minecraft Java для Windows · MinLauncher",
         description:
-          "Релиз MinLauncher для Windows x64: версия, дата публикации и установщик.",
+          "Скачайте MinLauncher для Minecraft Java на Windows x64. Узнайте версию и дату публикации установщика.",
         canonical: `${SITE_ORIGIN}/download`,
         ogType: "website",
       },
@@ -100,6 +101,19 @@ export function resolvePage(pathname: string): ResolvedPage {
         description:
           "Заметки о релизах, производительности и устройстве MinLauncher.",
         canonical: `${SITE_ORIGIN}/news`,
+        ogType: "website",
+      },
+    };
+  }
+  if (path === "/statistics") {
+    return {
+      page: "statistics",
+      accent: "lime",
+      meta: {
+        title: "Статистика игроков · MinLauncher",
+        description:
+          "Анонимная статистика уникальных установок MinLauncher, запускавших игру за последние 30 дней.",
+        canonical: `${SITE_ORIGIN}/statistics`,
         ogType: "website",
       },
     };

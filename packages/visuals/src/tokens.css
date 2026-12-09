@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Golos Text";
-  src: url("../assets/GolosText.ttf") format("truetype");
+  src: url("../assets/GolosText.woff2") format("woff2");
   font-style: normal;
   font-weight: 400 900;
   font-display: swap;
@@ -39,6 +39,17 @@
 .ml-diorama__poster {
   object-fit: contain;
   transition: opacity 240ms ease;
+  /* Posters of scenes that have not taken the WebGL slot yet still breathe
+     instead of sitting as a frozen picture. */
+  animation: ml-poster-float 7s ease-in-out infinite alternate;
+}
+@keyframes ml-poster-float {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-6px);
+  }
 }
 .ml-diorama[data-rendered="true"] .ml-diorama__poster {
   opacity: 0;
@@ -51,5 +62,6 @@
 @media (prefers-reduced-motion: reduce) {
   .ml-diorama__poster {
     transition: none;
+    animation: none;
   }
 }

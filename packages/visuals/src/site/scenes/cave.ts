@@ -104,7 +104,7 @@ export function buildCave(ctx: SceneBuilder) {
   const tunnelVoid = new Mesh(voidGeometry, voidMaterial);
   tunnelVoid.position.set(0.17, 0.72, -1.69);
   ctx.group.add(tunnelVoid);
-  const tunnelMist = ctx.glow("#4a9e8f", [0.17, 0.68, -1.62], 0.55, 0.15);
+  const tunnelMist = ctx.glow("#4a9e8f", [0.17, 0.68, -1.62], 0.38, 0.15);
   ctx.block(-2, 3, -5, PAL.deepslateDark);
   ctx.block(2, 3, -4, PAL.deepslateDark);
   ctx.block(-2, 2, -3, PAL.deepslate);
@@ -221,5 +221,21 @@ export function buildCave(ctx: SceneBuilder) {
     [-6, -1, "#d9c07a"],
   ] as const) {
     addFlower(ctx, x, z, 1, color);
+  }
+
+  // Dress the empty front apron: worn slabs, patches and tufts break up the
+  // flat stone field between the rails and the island rim.
+  ctx.detail(-1.6, 0.02, 2.4, 1.5, 0.1, 0.9, PAL.stone);
+  ctx.detail(1.4, 0.02, 3.2, 1.3, 0.1, 0.8, PAL.stoneDark);
+  ctx.detail(-3.4, 0.02, 3.8, 1.1, 0.1, 0.7, PAL.cobble);
+  ctx.patch(center(-3, 0, 2)[0], center(-3, 0, 2)[2], 0.345, 1.8, 1.4, 0.25);
+  ctx.patch(center(3, 0, 4)[0], center(3, 0, 4)[2], 0.345, 1.6, 1.3, 0.22);
+  for (const [x, z] of [
+    [-2, 4],
+    [2, 3],
+    [5, 3],
+    [-5, 1],
+  ] as const) {
+    addGrassTuft(ctx, x, z, 1, 0.55 + hash3(x, z, 31) * 0.35);
   }
 }
