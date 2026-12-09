@@ -26,6 +26,16 @@ function Get-TomlList([string]$text, [string]$key) {
 $toml = Get-Content -LiteralPath $tomlPath -Raw
 $appName = Get-TomlValue $toml "app_name"
 $version = Get-TomlValue $toml "version"
+# The workspace version in Cargo.toml is the single source of truth;
+# setup.toml carries placeholder names derived from it at build time.
+$cargoToml = Get-Content -LiteralPath (Join-Path $repoRoot "Cargo.toml") -Raw
+$cargoVersion = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+if ($cargoVersion -and $cargoVersion -ne $version) {
+    $payloadUrl = $payloadUrl.Replace($version, $cargoVersion)
+    $payloadLocal = $payloadLocal.Replace($version, $cargoVersion)
+    $outputRel = $outputRel.Replace($version, $cargoVersion)
+    $version = $cargoVersion
+}
 $exeName = Get-TomlValue $toml "exe"
 $installSubdir = Get-TomlValue $toml "install_subdir"
 $payloadUrl = Get-TomlValue $toml "payload_url"
@@ -34,6 +44,7 @@ $webview2Url = Get-TomlValue $toml "webview2_url"
 $iconRel = Get-TomlValue $toml "icon"
 $outputRel = Get-TomlValue $toml "output"
 $payloadFiles = Get-TomlList $toml "payload_files"
+if ($env:MINLAUNCHER_EXE_PATH) { $payloadFiles = @($env:MINLAUNCHER_EXE_PATH) }
 
 $versionMatch = [regex]::Match($version, '^(\d+)\.(\d+)\.(\d+)')
 if (-not $versionMatch.Success) { throw "setup.toml: version is not SemVer: $version" }
