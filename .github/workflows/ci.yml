@@ -192,7 +192,8 @@ jobs:
 
   java:
     name: The game (Java)
-    runs-on: ubuntu-latest    steps:
+    runs-on: ubuntu-latest
+    steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
