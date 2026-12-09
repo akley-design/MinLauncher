@@ -222,65 +222,213 @@ pub async fn import_forge_instance(
 ///
 /// Versions and SHA-512 hashes are pinned so an import is reproducible and
 /// a server response can never silently replace a trusted local jar.
-const FORGE_1201_PERFORMANCE_MODS: &[PerformanceArtifact] = &[
-    PerformanceArtifact {
-        id: "embeddium",
-        filename: "embeddium-0.3.31+mc1.20.1.jar",
-        version: "0.3.31+mc1.20.1",
-        url: "https://cdn.modrinth.com/data/sk9rgfiA/versions/UTbfe5d1/embeddium-0.3.31%2Bmc1.20.1.jar",
-        sha512: "ffbf2da4685260a4d5c14c621708bd20722563f084f042d3dfb0a7b87f048e39299648c854a93939129da0d23a15a91ec628560d601e76074b08e275f6e132e9",
-    },
-    PerformanceArtifact {
-        id: "entityculling",
-        filename: "entityculling-forge-1.10.5-mc1.20.1.jar",
-        version: "1.10.5-1.20.1-forge",
-        url: "https://cdn.modrinth.com/data/NNAgCjsB/versions/MloBcsQQ/entityculling-forge-1.10.5-mc1.20.1.jar",
-        sha512: "00f4d6987a7902597e6e3f178f77308d795b2e1c46a2bfdad79f718e8a7417373971b83004cbbe491582d91d1658718187383a368a813af0266ba99804746814",
-    },
-    PerformanceArtifact {
-        id: "ferritecore",
-        filename: "ferritecore-6.0.1-forge.jar",
-        version: "6.0.1",
-        url: "https://cdn.modrinth.com/data/uXXizFIs/versions/DG5Fn9Sz/ferritecore-6.0.1-forge.jar",
-        sha512: "a1960a7c03dc32d4ccaccaf28afdd9b078758bbd62d15a91d4039a83fa9397a098e89b69591f6bd5190254d9ee97e502504154b9aec764adb8c65f000b75ba2c",
-    },
-    PerformanceArtifact {
-        id: "modernfix",
-        filename: "modernfix-forge-5.27.89+mc1.20.1.jar",
-        version: "5.27.89+mc1.20.1",
-        url: "https://cdn.modrinth.com/data/nmDcB62a/versions/sgbtnCX5/modernfix-forge-5.27.89%2Bmc1.20.1.jar",
-        sha512: "4e7d42fa18a0b15a7c38a7ce39291f2c0abc47f06746c10d2f3a8a2360d3df0dd44b2024e83867d3de8f597200b79ac3e899fc5b4a577f2df1cf7e01788b2234",
-    },
-    PerformanceArtifact {
-        id: "immediatelyfast",
-        filename: "ImmediatelyFast-1.2.4+1.20.1.jar",
-        version: "1.2.4+1.20.1",
-        url: "https://cdn.modrinth.com/data/5ZwdcRci/versions/NJ17fqEK/ImmediatelyFast-1.2.4%2B1.20.1.jar",
-        sha512: "07c8b0bfe2c032985a664109abe5d55e6eae2faed8b72b38e19af824a38cf08086c31e198fa1890e9871baacdc2421a8bb0fa0c67a08057235b64f3d946319b5",
-    },
-    PerformanceArtifact {
-        id: "midnightlib",
-        filename: "midnightlib-forge-1.9.2+1.20.1.jar",
-        version: "1.9.2+1.20.1-forge",
-        url: "https://cdn.modrinth.com/data/codAaoxh/versions/EVVb5nP3/midnightlib-forge-1.9.2%2B1.20.1.jar",
-        sha512: "a4f50d46ad30de0f5622fd6aa8415a949889d114a1dc051b2d8d15ff505273aff80f8b40d61193ca71112567a3be396899e96d0ff1c26af31e77a9c68f70e896",
-    },
-    PerformanceArtifact {
-        id: "cullleaves",
-        filename: "cullleaves-forge-4.1.0+1.20.1.jar",
-        version: "4.1.0+1.20.1-forge",
-        url: "https://cdn.modrinth.com/data/GNxdLCoP/versions/GMVPW4xw/cullleaves-forge-4.1.0%2B1.20.1.jar",
-        sha512: "16face192d27bf37dfb7aaca8405c4ebd3a536d43eede9d76aad8714990c91f5bfe8874e4b18f619060e058f5294b6e883ec55d09ce350327618d2323f3d2a44",
-    },
+/// Other game/loader combinations resolve the newest compatible release
+/// of the same projects at install time (see `resolve_performance_bundle`).
+const FORGE_1201_PERFORMANCE_MODS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "embeddium",
+        "embeddium-0.3.31+mc1.20.1.jar",
+        "0.3.31+mc1.20.1",
+        "https://cdn.modrinth.com/data/sk9rgfiA/versions/UTbfe5d1/embeddium-0.3.31%2Bmc1.20.1.jar",
+        "ffbf2da4685260a4d5c14c621708bd20722563f084f042d3dfb0a7b87f048e39299648c854a93939129da0d23a15a91ec628560d601e76074b08e275f6e132e9",
+    ),
+    (
+        "entityculling",
+        "entityculling-forge-1.10.5-mc1.20.1.jar",
+        "1.10.5-1.20.1-forge",
+        "https://cdn.modrinth.com/data/NNAgCjsB/versions/MloBcsQQ/entityculling-forge-1.10.5-mc1.20.1.jar",
+        "00f4d6987a7902597e6e3f178f77308d795b2e1c46a2bfdad79f718e8a7417373971b83004cbbe491582d91d1658718187383a368a813af0266ba99804746814",
+    ),
+    (
+        "ferritecore",
+        "ferritecore-6.0.1-forge.jar",
+        "6.0.1",
+        "https://cdn.modrinth.com/data/uXXizFIs/versions/DG5Fn9Sz/ferritecore-6.0.1-forge.jar",
+        "a1960a7c03dc32d4ccaccaf28afdd9b078758bbd62d15a91d4039a83fa9397a098e89b69591f6bd5190254d9ee97e502504154b9aec764adb8c65f000b75ba2c",
+    ),
+    (
+        "modernfix",
+        "modernfix-forge-5.27.89+mc1.20.1.jar",
+        "5.27.89+mc1.20.1",
+        "https://cdn.modrinth.com/data/nmDcB62a/versions/sgbtnCX5/modernfix-forge-5.27.89%2Bmc1.20.1.jar",
+        "4e7d42fa18a0b15a7c38a7ce39291f2c0abc47f06746c10d2f3a8a2360d3df0dd44b2024e83867d3de8f597200b79ac3e899fc5b4a577f2df1cf7e01788b2234",
+    ),
+    (
+        "immediatelyfast",
+        "ImmediatelyFast-1.2.4+1.20.1.jar",
+        "1.2.4+1.20.1",
+        "https://cdn.modrinth.com/data/5ZwdcRci/versions/NJ17fqEK/ImmediatelyFast-1.2.4%2B1.20.1.jar",
+        "07c8b0bfe2c032985a664109abe5d55e6eae2faed8b72b38e19af824a38cf08086c31e198fa1890e9871baacdc2421a8bb0fa0c67a08057235b64f3d946319b5",
+    ),
+    (
+        "midnightlib",
+        "midnightlib-forge-1.9.2+1.20.1.jar",
+        "1.9.2+1.20.1-forge",
+        "https://cdn.modrinth.com/data/codAaoxh/versions/EVVb5nP3/midnightlib-forge-1.9.2%2B1.20.1.jar",
+        "a4f50d46ad30de0f5622fd6aa8415a949889d114a1dc051b2d8d15ff505273aff80f8b40d61193ca71112567a3be396899e96d0ff1c26af31e77a9c68f70e896",
+    ),
+    (
+        "cullleaves",
+        "cullleaves-forge-4.1.0+1.20.1.jar",
+        "4.1.0+1.20.1-forge",
+        "https://cdn.modrinth.com/data/GNxdLCoP/versions/GMVPW4xw/cullleaves-forge-4.1.0%2B1.20.1.jar",
+        "16face192d27bf37dfb7aaca8405c4ebd3a536d43eede9d76aad8714990c91f5bfe8874e4b18f619060e058f5294b6e883ec55d09ce350327618d2323f3d2a44",
+    ),
 ];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PerformanceArtifact {
-    id: &'static str,
-    filename: &'static str,
-    version: &'static str,
-    url: &'static str,
-    sha512: &'static str,
+    id: String,
+    filename: String,
+    version: String,
+    url: String,
+    sha512: String,
+}
+
+/// The bundle's projects by their Modrinth ids, in install order.
+const PERFORMANCE_PROJECTS: &[(&str, &str)] = &[
+    ("embeddium", "sk9rgfiA"),
+    ("entityculling", "NNAgCjsB"),
+    ("ferritecore", "uXXizFIs"),
+    ("modernfix", "nmDcB62a"),
+    ("immediatelyfast", "5ZwdcRci"),
+    ("midnightlib", "codAaoxh"),
+    ("cullleaves", "GNxdLCoP"),
+];
+
+/// The game version and loader (`forge`/`neoforge`) of an instance
+/// profile id, when the id names one.
+fn bundle_target(version_id: &str) -> Option<(&str, &'static str)> {
+    for loader in ["forge", "neoforge"] {
+        let marker = format!("-{loader}-");
+        if let Some((game, _)) = version_id.split_once(&marker) {
+            return Some((
+                game,
+                if loader == "forge" {
+                    "forge"
+                } else {
+                    "neoforge"
+                },
+            ));
+        }
+    }
+    None
+}
+
+/// The pinned 1.20.1 Forge artifacts, owned.
+fn pinned_1201_artifacts() -> Vec<PerformanceArtifact> {
+    FORGE_1201_PERFORMANCE_MODS
+        .iter()
+        .map(|(id, filename, version, url, sha512)| PerformanceArtifact {
+            id: (*id).to_string(),
+            filename: (*filename).to_string(),
+            version: (*version).to_string(),
+            url: (*url).to_string(),
+            sha512: (*sha512).to_string(),
+        })
+        .collect()
+}
+
+/// Pick the newest usable release file from a Modrinth versions listing.
+fn select_bundle_file(versions: &[Value], id: &str) -> Option<PerformanceArtifact> {
+    for version in versions {
+        if version.get("version_type").and_then(Value::as_str) != Some("release") {
+            continue;
+        }
+        let Some(files) = version.get("files").and_then(Value::as_array) else {
+            continue;
+        };
+        let file = files
+            .iter()
+            .find(|file| {
+                file.get("primary").and_then(Value::as_bool) == Some(true)
+                    && is_jar_name(file.get("filename").and_then(Value::as_str).unwrap_or(""))
+            })
+            .or_else(|| {
+                files.iter().find(|file| {
+                    is_jar_name(file.get("filename").and_then(Value::as_str).unwrap_or(""))
+                })
+            })?;
+        let filename = file.get("filename")?.as_str()?;
+        if filename.contains(['/', '\\']) {
+            continue;
+        }
+        let sha512 = file.get("hashes")?.get("sha512")?.as_str()?.to_string();
+        if sha512.len() != 128 || !sha512.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let url = file.get("url")?.as_str()?;
+        if !url.starts_with("https://") {
+            continue;
+        }
+        return Some(PerformanceArtifact {
+            id: id.to_string(),
+            filename: filename.to_string(),
+            version: version.get("version_number")?.as_str()?.to_string(),
+            url: url.to_string(),
+            sha512,
+        });
+    }
+    None
+}
+
+fn is_jar_name(filename: &str) -> bool {
+    filename.to_ascii_lowercase().ends_with(".jar")
+}
+
+/// The bundle for one game/loader pair: the pinned files for Forge
+/// 1.20.1, otherwise the newest compatible release of the same
+/// projects from Modrinth. Fails before any download when a project
+/// publishes nothing for the pair.
+async fn resolve_performance_bundle(
+    client: &reqwest::Client,
+    game_version: &str,
+    loader: &str,
+) -> IpcResult<Vec<PerformanceArtifact>> {
+    if game_version == "1.20.1" && loader == "forge" {
+        return Ok(pinned_1201_artifacts());
+    }
+    let mut bundle = Vec::new();
+    for (id, project_id) in PERFORMANCE_PROJECTS {
+        let url = format!("https://api.modrinth.com/v2/project/{project_id}/version");
+        let response = client
+            .get(&url)
+            .query(&[
+                ("loaders", format!("[\"{loader}\"]")),
+                ("game_versions", format!("[\"{game_version}\"]")),
+                ("limit", "20".to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|error| {
+                IpcError::with_detail(
+                    ErrorCode::Network,
+                    "cannot resolve the performance bundle",
+                    error.to_string(),
+                )
+            })?;
+        if !response.status().is_success() {
+            return Err(IpcError::with_detail(
+                ErrorCode::Network,
+                "cannot resolve the performance bundle",
+                format!("Modrinth returned HTTP {}", response.status()),
+            ));
+        }
+        let versions: Vec<Value> = response.json().await.map_err(|error| {
+            IpcError::with_detail(
+                ErrorCode::Network,
+                "cannot resolve the performance bundle",
+                error.to_string(),
+            )
+        })?;
+        let artifact = select_bundle_file(&versions, id).ok_or_else(|| {
+            IpcError::invalid(format!(
+                "no compatible {id} release is published for {loader} {game_version}"
+            ))
+        })?;
+        bundle.push(artifact);
+    }
+    Ok(bundle)
 }
 
 /// The result of installing the pinned Forge 1.20.1 performance bundle.
@@ -294,10 +442,12 @@ pub struct PerformanceModInstall {
     pub already_present: Vec<String>,
 }
 
-/// Install client-side performance mods into one isolated Forge 1.20.1 instance.
+/// Install client-side performance mods into one isolated Forge or
+/// `NeoForge` instance.
 ///
 /// The source `.minecraft` tree is never touched. Every downloaded jar is
-/// checked against the pinned SHA-512 published for its Modrinth file.
+/// checked against the SHA-512 published for its Modrinth file (pinned
+/// for Forge 1.20.1, resolved from Modrinth for other pairs).
 #[tauri::command]
 #[allow(clippy::too_many_lines)] // Keeps the staged download/install transaction together.
 pub async fn install_performance_mods(
@@ -319,11 +469,9 @@ pub async fn install_performance_mods(
             )
         })?
         .ok_or_else(|| IpcError::not_found(format!("there is no instance `{instance_id}`")))?;
-    if !instance.version_id.starts_with("1.20.1-forge-") {
-        return Err(IpcError::invalid(
-            "the FPS mod bundle currently supports Forge 1.20.1 only",
-        ));
-    }
+    let (game_version, loader) = bundle_target(&instance.version_id).ok_or_else(|| {
+        IpcError::invalid("the FPS mod bundle supports Forge and NeoForge instances")
+    })?;
 
     let game_dir = state.paths().instance_dir(&instance.id);
     if instance.game_dir != game_dir.to_string_lossy() {
@@ -362,6 +510,7 @@ pub async fn install_performance_mods(
                 error.to_string(),
             )
         })?;
+    let artifacts = resolve_performance_bundle(&client, game_version, loader).await?;
     let staging_dir = mods_dir.join(format!(".minlauncher-performance-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&staging_dir).map_err(|error| {
         IpcError::with_detail(
@@ -375,9 +524,9 @@ pub async fn install_performance_mods(
     let mut already_present = Vec::new();
     let mut staged_files = Vec::new();
     let result = async {
-        for artifact in FORGE_1201_PERFORMANCE_MODS {
-            let destination = mods_dir.join(artifact.filename);
-            if ml_minecraft::mod_meta::directory_contains_forge_mod(&mods_dir, artifact.id) {
+        for artifact in &artifacts {
+            let destination = mods_dir.join(&artifact.filename);
+            if ml_minecraft::mod_meta::directory_contains_forge_mod(&mods_dir, &artifact.id) {
                 let is_expected_artifact = destination.is_file()
                     && hash_sha512(&std::fs::read(&destination).map_err(|error| {
                         IpcError::with_detail(
@@ -415,21 +564,21 @@ pub async fn install_performance_mods(
             }
 
             let response = client
-                .get(artifact.url)
+                .get(&artifact.url)
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
                 .map_err(|error| {
                     IpcError::with_detail(
                         ErrorCode::Network,
-                        "cannot download the Forge performance mod",
+                        "cannot download the performance mod",
                         error.to_string(),
                     )
                 })?;
             let bytes = response.bytes().await.map_err(|error| {
                 IpcError::with_detail(
                     ErrorCode::Network,
-                    "cannot read the downloaded Forge performance mod",
+                    "cannot read the downloaded performance mod",
                     error.to_string(),
                 )
             })?;
@@ -439,7 +588,7 @@ pub async fn install_performance_mods(
                     artifact.filename
                 )));
             }
-            let staged = staging_dir.join(artifact.filename);
+            let staged = staging_dir.join(&artifact.filename);
             std::fs::write(&staged, &bytes).map_err(|error| {
                 IpcError::with_detail(
                     ErrorCode::Storage,
@@ -805,6 +954,46 @@ mod tests {
         let platform = Platform::new(OsName::Windows, OsArch::X86_64);
         let state = crate::state::AppState::new(paths, platform).unwrap();
         (dir, std::sync::Arc::new(state))
+    }
+
+    #[test]
+    fn bundle_targets_come_from_the_profile_id() {
+        assert_eq!(
+            bundle_target("1.20.1-forge-47.4.10"),
+            Some(("1.20.1", "forge"))
+        );
+        assert_eq!(
+            bundle_target("1.21.1-neoforge-21.1.10"),
+            Some(("1.21.1", "neoforge"))
+        );
+        assert_eq!(bundle_target("fabric-loader-0.19.5-1.21.4"), None);
+        assert_eq!(bundle_target("1.21.4"), None);
+    }
+
+    #[test]
+    fn the_pinned_bundle_is_the_1201_forge_set() {
+        let pinned = pinned_1201_artifacts();
+        assert_eq!(pinned.len(), PERFORMANCE_PROJECTS.len());
+        assert_eq!(pinned[0].id, "embeddium");
+        assert_eq!(pinned[0].filename, "embeddium-0.3.31+mc1.20.1.jar");
+        assert!(pinned.iter().all(|a| a.sha512.len() == 128));
+    }
+
+    #[test]
+    fn bundle_file_selection_takes_the_newest_usable_release() {
+        let sha = "a".repeat(128);
+        let versions = serde_json::json!([
+            {"version_type":"beta","version_number":"9.9","files":[{"primary":true,"filename":"x-9.9.jar","url":"https://example.invalid/x.jar","hashes":{"sha512":sha}}]},
+            {"version_type":"release","version_number":"1.2","files":[
+                {"primary":false,"filename":"x-1.2-sources.jar","url":"https://example.invalid/src.jar","hashes":{"sha512":sha}},
+                {"primary":true,"filename":"x-1.2.jar","url":"https://example.invalid/x.jar","hashes":{"sha512":sha}}
+            ]},
+        ]);
+        let picked = select_bundle_file(versions.as_array().unwrap(), "embeddium").unwrap();
+        assert_eq!(picked.version, "1.2");
+        assert_eq!(picked.filename, "x-1.2.jar");
+        assert_eq!(picked.id, "embeddium");
+        assert!(select_bundle_file(&[], "embeddium").is_none());
     }
 
     #[test]

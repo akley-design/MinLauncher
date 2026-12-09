@@ -361,6 +361,43 @@ async fn fabric_flat_installs_and_launches() {
     .await;
 }
 
+/// The pinned Forge 1.20.1 bundle still installs byte-identical files.
+#[tokio::test]
+async fn performance_bundle_pinned_forge_1201_installs() {
+    if !enabled() {
+        eprintln!("skipped; set MINLAUNCHER_E2E=1 to run");
+        return;
+    }
+    let root = work_root("forge-1.20.1-47.4.10");
+    let paths = AppPaths::new(root.join("data"), root.join("cache"));
+    let state = Arc::new(
+        ml_desktop::state::AppState::new(paths.clone(), platform()).expect("the state must open"),
+    );
+    let instance = state
+        .storage()
+        .instances()
+        .list()
+        .expect("the instances")
+        .into_iter()
+        .find(|item| item.version_id.starts_with("1.20.1-forge-"))
+        .expect("the forge scenario instance must exist; run it first");
+    let app = tauri::test::mock_builder()
+        .manage(state.clone())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("the mock application must build");
+    let result =
+        ml_desktop::commands::instances::install_performance_mods(instance.id.clone(), app.state())
+            .await
+            .expect("the pinned bundle must install");
+    assert_eq!(
+        result.installed.len() + result.already_present.len(),
+        7,
+        "installed={:?} already={:?}",
+        result.installed,
+        result.already_present
+    );
+}
+
 #[tokio::test]
 async fn quilt_installs_and_launches() {
     if !enabled() {
@@ -448,7 +485,63 @@ async fn neoforge_older_build_installs_and_launches() {
     .await;
 }
 
-/// Downloading `OptiFine` itself, against the Forge instance the forge
+/// The performance bundle resolved for a non-pinned pair
+/// (`NeoForge` 1.21.1), against the instance the `NeoForge` scenario
+/// installed.
+#[tokio::test]
+async fn performance_bundle_resolves_for_neoforge_1211() {
+    if !enabled() {
+        eprintln!("skipped; set MINLAUNCHER_E2E=1 to run");
+        return;
+    }
+    let root = work_root("neoforge-1.21.1-21.1.10");
+    let paths = AppPaths::new(root.join("data"), root.join("cache"));
+    let state = Arc::new(
+        ml_desktop::state::AppState::new(paths.clone(), platform()).expect("the state must open"),
+    );
+    let instance = state
+        .storage()
+        .instances()
+        .list()
+        .expect("the instances")
+        .into_iter()
+        .find(|item| item.version_id.contains("-neoforge-"))
+        .expect("the neoforge scenario instance must exist; run it first");
+
+    let app = tauri::test::mock_builder()
+        .manage(state.clone())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("the mock application must build");
+    let result =
+        ml_desktop::commands::instances::install_performance_mods(instance.id.clone(), app.state())
+            .await
+            .expect("the bundle must resolve and install");
+    let total = result.installed.len() + result.already_present.len();
+    assert_eq!(
+        total, 7,
+        "installed={:?} already={:?}",
+        result.installed, result.already_present
+    );
+    let mods = PathBuf::from(&instance.game_dir).join("mods");
+    for name in result.installed.iter().chain(&result.already_present) {
+        let id = name.split_whitespace().next().expect("the mod id");
+        let found = std::fs::read_dir(&mods)
+            .expect("the mods")
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(&format!("-{id}-"))
+                    || entry
+                        .file_name()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .contains(id)
+            });
+        assert!(found, "no file for {id} in {}", mods.display());
+    }
+}
 /// scenario installed. Run that scenario first in the same work dir.
 #[tokio::test]
 async fn optifine_downloads_into_the_forge_instance() {

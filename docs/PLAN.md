@@ -11,7 +11,7 @@
 > `ml-core`, `ml-storage`, `ml-minecraft`, `ml-launch`, `ml-bench`,
 > `ml-desktop`, `apps/ui` и `apps/java`. Один агент, последовательная работа.
 >
-> Тестов: **787** на Rust (`cargo test --workspace --all-targets`), **164** во
+> Тестов: **792** на Rust (`cargo test --workspace --all-targets`), **164** во
 > фронтенде (`npm run test:run` в `apps/ui`); Java, Supabase и скрипты этим
 > прогоном не пересчитывались. Плюс сквозные тесты против настоящей
 > игры и настоящих серверов Mojang.
