@@ -29,6 +29,33 @@ apps/
     mod          a Fabric mod that makes the game itself faster
 ```
 
+## Servers, skins and the look of the launcher
+
+The screen «Серверы» asks every server for its status with the protocol
+of the game itself: the latency, the players, the MOTD and the favicon
+come from the server, not from a website in between. A server can be
+started with one click on versions that declare the quick play in their
+own document; an older version starts at its menu instead.
+
+The screen «Скин» is a 64×64 editor with a model made of textured
+faces: a click on the model paints the pixel it covers, and the flat
+layout is there for the work that needs a steady hand. The skin is
+saved with the instance and read by the Fabric module of the launcher,
+which changes the skin of the local player only. No resource pack is
+written, so the default skin of every other player stays as it was.
+
+The appearance of the interface is chosen from four curated palettes
+and two densities; the motion can be cut to the shortest one. The
+palettes are part of the stylesheet, so every one of them keeps the
+contrast the interface needs.
+
+The settings screen also carries the state of the machine — the Mojang
+metadata server, the Java runtime, the installed versions — and the
+console of the running game reads the tail of `logs/latest.log` while
+it is open.
+
+---
+
 ## Public website
 
 The public website lives in `apps/site`; the Tauri launcher UI remains in
@@ -103,6 +130,9 @@ cargo run -p ml-bench --bin report -- --ours benchmarks\ours.json --reference be
 
 The report exits with `1` when a target was missed and with `2` when it
 could not be built at all, so it can be a gate and not only a page.
+`benchmarks\reference.json` is not in the repository — it arrives from
+outside, taken by the same procedure, so the recipe above runs only once
+that file is in place.
 
 The result of that measurement on this machine is written down in
 [`docs/RESULTS.md`](docs/RESULTS.md) — the table M1–M8 with a verdict for
@@ -256,17 +286,21 @@ path both lines can go away.
 
 | Part | Tests |
 |------|-------|
-| Rust | 610 |
-| Java agent | 24 |
+| Rust | 643 |
+| Java agent | 25 |
 | Java mod | 18 |
-| Interface | 136 |
-| Supabase functions | 16 |
-| Release scripts | 5 |
-| **Total** | **809** |
+| Interface | 111 |
+| Site | 28 |
+| Shared visuals | 36 |
+| Supabase functions | 27 |
+| Release scripts | 7 |
+| **Total** | **895** |
 
 The Rust number is what `cargo test --workspace --all-targets` runs — the
-same command the CI runs. The others are the reports of the test runners
-of their own parts.
+same command the CI runs. The interface number is `npm run test:run`; the
+site number is `npm run site:test` (its Vitest part plus the
+`node --test` part for the static server). The others are the reports of
+the test runners of their own parts.
 
 Plus the end-to-end tests against the real game and the real servers of
 Mojang, which are switched on by hand.

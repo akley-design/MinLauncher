@@ -1,26 +1,13 @@
 # MinLauncher account authentication
 
-The website now uses Supabase Auth email/password accounts. New users choose an email, a unique Minecraft nickname, and a password; Supabase sends the confirmation link to the email. Passwords are never stored in the MinLauncher application database or logged by the nickname-login function.
+New users sign in or register with Google or Discord through Supabase Auth, then claim a unique MinLauncher nickname. MinLauncher does not send registration or password-reset emails. Supabase and the launcher handoff require an email confirmed by the identity provider; this proves control of that provider account, not ownership of Minecraft or a real-world identity.
 
-## Sign-in behavior
+Existing nickname/password users may still sign in using the legacy form and link Google or Discord from account settings. Enable **Manual Linking** in Supabase Auth before offering linking. A provider identity already attached to another Supabase user cannot be manually linked; do not merge users by nickname. Supabase's automatic linking has its own verified-email rules. Do not disable password sign-in until all affected users have a confirmed alternative. Existing password recovery links can still be completed, but the site does not request new recovery messages.
 
-- Users sign in with their Minecraft nickname and MinLauncher password.
-- `launcher-nickname` resolves registered nicknames and delegates password verification to Supabase Auth. Unknown nicknames use the same generic failure response as a wrong password.
-- Supabase Auth's per-IP sign-up/sign-in rate limit applies to the password-grant request, including a synthetic address for unknown nicks.
-- Password recovery uses the user's email and redirects to the existing `/auth/callback` allowlist entry. A `PASSWORD_RECOVERY` event routes the user to `/auth/reset-password`.
-- New passwords require at least 12 Unicode characters and at most 72 UTF-8 bytes.
+## Deployment and verification
 
-## Existing Google and Discord accounts
-
-The website no longer offers Google or Discord sign-in. Keep those Supabase providers enabled until existing users have set a password through the email recovery flow and their accounts can sign in by nickname. Then disable the provider settings in the Supabase dashboard. Disabling them before migration would lock out users whose accounts do not yet have a password.
-
-## Verified Supabase settings
-
-The production project currently has email sign-up enabled, email confirmation enabled, the Email provider enabled, and the default sign-up/sign-in limit of 30 requests per 5 minutes per IP. Google and Discord remain enabled in Supabase pending migration of existing accounts; they are not exposed in the website UI.
-
-### Email delivery (SMTP)
-Supabase's built-in mailer has strict rate limits (2–3 emails/hour) and does not reliably deliver to major providers like Gmail due to SPF/DKIM policies. For email confirmations and password recovery to arrive in Gmail, configure **Custom SMTP** in Supabase Dashboard (e.g. Resend, Brevo, SendGrid, or Gmail SMTP) or disable email confirmation ("Confirm email" toggle under Authentication -> Providers -> Email). If a user with the given email already exists, Supabase returns an empty `identities` array without sending an email; the site detects this and prompts the user to log in or reset password.
-
-## Microsoft linking
-
-Minecraft account linking remains separate from MinLauncher account credentials. The site never asks for a Microsoft password or checks whether an email belongs to Microsoft. Linking opens the official Microsoft OAuth flow. Users without a Microsoft account must create one through Microsoft themselves before linking.
+- Verify Google and Discord credentials, provider availability, Manual Linking, redirect allowlist for the production site's `/auth/callback` and `/account/settings`, and localhost redirects in the Supabase dashboard. Use Supabase PKCE and retain the existing `minlauncher://auth/callback` configuration for native flows.
+- Deploy the updated `redeem-handoff` Edge Function before the website. It generates a server-side magic-link token without sending mail and only for a confirmed email; the one-use handoff remains required. Keep the service-role key server-side.
+- Exercise registration, repeat sign-in, nickname selection, linking from an existing password account, cancellation, and handoff with real test accounts for both providers. Test an account without a confirmed email and an identity already linked elsewhere. Do not release until these production-like checks pass.
+- Review Supabase Auth and Edge Function rate limits and abuse protection. The nickname password grant is made from an Edge Function, so do not assume Supabase sees each original client IP; configure independent edge/client-IP throttling if necessary and verify it under load.
+- Account linking is separate from Microsoft/Minecraft linking. Users authenticate with Microsoft on Microsoft's site.

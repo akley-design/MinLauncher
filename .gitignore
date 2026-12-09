@@ -57,6 +57,8 @@ docs/living-dioramas/
 !.env.example
 *.pem
 *.key
+*.pfx
+*.p12
 credentials.json
 secrets.json
 
@@ -75,3 +77,11 @@ desktop.ini
 # --- Logs ---
 *.log
 /logs/
+
+# --- custom setup (generated artifacts, not sources) ---
+setup/native/setup_manifest.h
+setup/native/setup_version.h
+setup/native/app.ico
+setup/native/setup_res.o
+setup/build/
+

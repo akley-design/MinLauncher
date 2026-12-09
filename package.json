@@ -1,12 +1,13 @@
 {
   "name": "minlaucher",
-  "version": "0.1.1-beta",
+  "version": "0.4.0-beta",
   "private": true,
   "description": "MinLauncher — fast Minecraft launcher (Tauri + React)",
   "workspaces": [
     "apps/ui",
     "apps/site",
-    "packages/visuals"
+    "packages/visuals",
+    "packages/activity-progress"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @minlaucher/ui",
@@ -15,7 +16,7 @@
     "test": "npm run test --workspace @minlaucher/ui",
     "test:run": "npm run test:run --workspace @minlaucher/ui",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
-    "test:supabase": "node --test supabase/functions/redeem-handoff/handoff.test.mjs supabase/functions/launcher-nickname/nickname.test.mjs supabase/functions/launcher-nickname/signin.test.mjs supabase/functions/minecraft-oauth-complete/policy.test.mjs supabase/functions/redeem-minecraft-handoff/handoff.test.mjs",
+    "test:supabase": "node --test supabase/functions/redeem-handoff/handoff.test.mjs supabase/functions/launcher-nickname/nickname.test.mjs supabase/functions/launcher-nickname/signin.test.mjs supabase/functions/launcher-nickname/throttle.test.mjs supabase/functions/minecraft-oauth-complete/policy.test.mjs supabase/functions/redeem-minecraft-handoff/handoff.test.mjs supabase/functions/_shared/game-stats.test.mjs supabase/functions/activity-progress/handler.test.mjs supabase/functions/telegram-link/handler.test.mjs supabase/functions/beta-request/handler.test.mjs",
     "lint": "npm run lint --workspace @minlaucher/ui",
     "typecheck": "npm run typecheck --workspace @minlaucher/ui",
     "format": "npm run format --workspace @minlaucher/ui && prettier --write apps/site/src apps/site/server.mjs apps/site/server.test.mjs packages/visuals/src supabase/functions scripts",
@@ -28,6 +29,8 @@
     "tauri:dev": "cd crates/ml-desktop && tauri dev",
     "tauri:build": "cd crates/ml-desktop && tauri build",
     "tauri:build:installer": "cd crates/ml-desktop && tauri build --config tauri.installer.conf.json",
+    "tauri:build:inno": "npm run tauri:build:installer && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-inno-installer.ps1",
+    "posttauri:build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/finalize-windows-installer.ps1",
     "tauri:build:store": "cd crates/ml-desktop && tauri build --config tauri.store.conf.json --no-bundle",
     "store:package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1",
     "test:visuals": "npm run test --workspace @minlauncher/visuals",
@@ -39,6 +42,6 @@
     "playwright": "^1.64.1"
   },
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22"
   }
 }
