@@ -9,7 +9,11 @@ import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
-import { isSensitivePath, nextPatchVersion } from "./publish-release-utils.mjs";
+import {
+  isSensitivePath,
+  nextPatchVersion,
+  updateCargoVersions,
+} from "./publish-release-utils.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPOSITORY = "akley-design/MinLauncher";
@@ -124,25 +128,14 @@ function dirtyPaths() {
 function updateVersion(nextVersion, metadata) {
   const current = localVersion();
   const cargoPath = join(ROOT, "Cargo.toml");
-  let cargo = readFileSync(cargoPath, "utf8");
-  const workspaceSection =
-    /(^\[workspace\.package\]\s*\r?\n)([\s\S]*?)(?=^\[|\s*$)/m;
-  const section = cargo.match(workspaceSection);
-  if (!section)
-    throw new Error("Could not locate [workspace.package] in Cargo.toml.");
-  const updatedSection = section[0].replace(
-    new RegExp(`(^version\\s*=\\s*)"${current.replaceAll(".", "\\.")}"`, "m"),
-    `$1"${nextVersion}"`,
+  const cargo = readFileSync(cargoPath, "utf8");
+  const updatedCargo = updateCargoVersions(
+    cargo,
+    current,
+    nextVersion,
+    metadata.map((pkg) => pkg.name),
   );
-  if (updatedSection === section[0])
-    throw new Error("Could not update the Cargo workspace version.");
-  cargo = cargo.replace(section[0], updatedSection);
-  // Workspace path dependencies repeat the workspace version in Cargo.toml.
-  cargo = cargo.replaceAll(
-    `version = "${current}"`,
-    `version = "${nextVersion}"`,
-  );
-  writeFileSync(cargoPath, cargo);
+  writeFileSync(cargoPath, updatedCargo);
 
   const tauriPath = join(ROOT, "crates/ml-desktop/tauri.conf.json");
   const tauri = JSON.parse(readFileSync(tauriPath, "utf8"));

@@ -6,7 +6,13 @@
 // keys of the manifest are the ones the updater looks for.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -38,7 +44,7 @@ function bundle() {
 }
 
 test("the manifest names the installer of every kind with its signature", () => {
-  const artifacts = collectArtifacts(bundle());
+  const artifacts = collectArtifacts(bundle(), "0.1.0");
   const manifest = buildManifest({
     version: "0.1.0",
     notes: "the first release",
@@ -68,5 +74,19 @@ test("the manifest names the installer of every kind with its signature", () => 
 test("an installer without a signature breaks the release", () => {
   const root = bundle();
   rmSync(join(root, "nsis", "MinLauncher_0.1.0_x64-setup.exe.sig"));
-  assert.throws(() => collectArtifacts(root), /signature/i);
+  assert.throws(() => collectArtifacts(root, "0.1.0"), /signature/i);
+});
+
+test("the manifest selects this release version instead of a newer stale artifact", () => {
+  const root = bundle();
+  const staleInstaller = join(root, "nsis", "MinLauncher_9.9.9_x64-setup.exe");
+  writeFileSync(staleInstaller, "stale installer");
+  writeFileSync(`${staleInstaller}.sig`, "stale-signature");
+  const future = new Date(Date.now() + 60_000);
+  utimesSync(staleInstaller, future, future);
+
+  const artifacts = collectArtifacts(root, "0.1.0");
+
+  assert.equal(artifacts.nsis.name, "MinLauncher_0.1.0_x64-setup.exe");
+  assert.equal(artifacts.nsis.signature, "nsis-signature");
 });

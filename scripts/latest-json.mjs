@@ -17,34 +17,27 @@
 //   node scripts/latest-json.mjs --bundle-dir <dir> --version <version> \
 //     --base-url <url> [--notes <text>] [--out <file>]
 
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const TARGET = "windows-x86_64";
 
 /**
- * The newest file of the directory with the given extension.
- *
- * shortcut: the newest by the time of writing, not by the name — the bundler
- * writes one installer per kind, so a second file is only a leftover of an
- * earlier build. Upgrade to an exact name when the bundler ever writes two
- * installers of the same kind.
+ * The installer for this release version.
  */
-function newestFile(dir, extension) {
+function versionedFile(dir, extension, version) {
   if (!existsSync(dir)) return null;
-  const files = readdirSync(dir).filter((name) => name.endsWith(extension));
+  const prefix = `MinLauncher_${version}_`;
+  const files = readdirSync(dir).filter(
+    (name) => name.startsWith(prefix) && name.endsWith(extension),
+  );
   if (files.length === 0) return null;
-  const [newest] = files
-    .map((name) => ({ name, time: statSync(join(dir, name)).mtimeMs }))
-    .sort((a, b) => b.time - a.time)
-    .map((entry) => entry.name);
-  return join(dir, newest);
+  if (files.length > 1) {
+    throw new Error(
+      `More than one ${extension} installer for version ${version} was found in ${dir}.`,
+    );
+  }
+  return join(dir, files[0]);
 }
 
 /**
@@ -54,13 +47,14 @@ function newestFile(dir, extension) {
  * install an artifact it cannot check, and that must break the release
  * instead of reaching a player.
  */
-export function collectArtifacts(bundleDir) {
+export function collectArtifacts(bundleDir, version) {
+  if (!version) throw new Error("The release version is required.");
   const artifacts = {};
   for (const [kind, directory, extension] of [
     ["nsis", "nsis", ".exe"],
     ["msi", "msi", ".msi"],
   ]) {
-    const file = newestFile(join(bundleDir, directory), extension);
+    const file = versionedFile(join(bundleDir, directory), extension, version);
     if (!file) continue;
     const signaturePath = `${file}.sig`;
     if (!existsSync(signaturePath)) {
@@ -130,7 +124,7 @@ function main(argv) {
     notes: args.notes ?? "",
     pubDate: args["pub-date"] ?? new Date().toISOString(),
     baseUrl: args["base-url"],
-    artifacts: collectArtifacts(args["bundle-dir"]),
+    artifacts: collectArtifacts(args["bundle-dir"], args.version),
   });
   const json = `${JSON.stringify(manifest, null, 2)}\n`;
   if (args.out) {

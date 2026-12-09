@@ -37,6 +37,10 @@
     The settings of the launcher. The default is the file the launcher
     reads.
 
+.PARAMETER Launcher
+    The release executable to measure. Passed through to measure.ps1.
+    The default is the path selected by that script.
+
 .PARAMETER Out
     The directory the files of the profiles are written into.
 
@@ -58,6 +62,9 @@
     Where the archive of the classes is kept. The default is in the
     catalog of the launcher, next to its cache.
 
+.PARAMETER TimeoutSeconds
+    How long each measurement waits for launcher and game windows.
+
 .EXAMPLE
     .\scripts\measure-profiles.ps1 -Runs 30 -Profiles default,measured
 
@@ -68,9 +75,11 @@ param(
     [int] $Runs = 30,
     [string] $Profiles = "default,measured",
     [string] $Settings = (Join-Path $env:APPDATA "MinLauncher\settings.json"),
+    [string] $Launcher = "",
     [string] $Out = (Join-Path $PSScriptRoot "..\benchmarks"),
     [string] $GameVersion = "26.3",
     [int] $GameWaitSeconds = 20,
+    [int] $TimeoutSeconds = 180,
     [string] $Archive = "",
     [switch] $Fresh,
     [switch] $Report
@@ -107,6 +116,7 @@ $flagsOf = @{
     "default"      = @()
     "measured"     = @()
     "measured_g1"  = @("-XX:+UseG1GC")
+    "tiered"       = @("-XX:TieredStopAtLevel=1")
     "measured_cds" = @("-Xshare:on", "-XX:SharedArchiveFile=$archivePath")
 }
 
@@ -118,6 +128,7 @@ $profileOf = @{
     "default"      = "default"
     "measured"     = "measured"
     "measured_g1"  = "measured"
+    "tiered"       = "measured"
     "measured_cds" = "measured"
 }
 
@@ -201,7 +212,7 @@ function Write-ArchiveDump {
     Write-Settings -Path $Settings -Flags @("-Xshare:on", "-XX:ArchiveClassesAtExit=$ArchivePath") `
         -Profile "measured"
 
-    & $measure -Runs 1 -ColdRuns 0 -GameWaitSeconds $GameWaitSeconds -AutoPlay `
+    & $measure -Launcher $Launcher -Runs 1 -ColdRuns 0 -GameWaitSeconds $GameWaitSeconds -TimeoutSeconds $TimeoutSeconds -AutoPlay `
         -Scenario "$GameVersion-cds-dump" -GameVersion $GameVersion -Out $DumpPath
 
     # The archive is written while the machine leaves, so the file is
@@ -403,7 +414,7 @@ if (-not $Report) {
                 Write-Host ""
                 Write-Host "round $round of $Runs, the profile $name"
                 try {
-                    & $measure -Runs 1 -ColdRuns 0 -GameWaitSeconds $GameWaitSeconds -AutoPlay `
+                    & $measure -Launcher $Launcher -Runs 1 -ColdRuns 0 -GameWaitSeconds $GameWaitSeconds -TimeoutSeconds $TimeoutSeconds -AutoPlay `
                         -Scenario $scenarioOf[$name] -GameVersion $GameVersion -Out $path
                 } catch {
                     # The round is counted and the measurement goes on: a

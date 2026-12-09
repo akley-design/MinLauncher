@@ -6,7 +6,7 @@ param(
     [string]$IdentityPublisher,
 
     [string]$PublisherDisplayName = "Mingle",
-    [string]$AppVersion = "0.1.1-beta",
+    [string]$AppVersion = "0.2.0-beta",
     [string]$TargetDirectory = "C:\Users\Public\minlaucher-target",
     [string]$MakeAppxPath
 )

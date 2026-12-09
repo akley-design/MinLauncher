@@ -1,0 +1,31 @@
+#include <windows.h>
+#include "setup_version.h"
+
+1 ICON "app.ico"
+2 RT_MANIFEST "setup.manifest.xml"
+
+1 VERSIONINFO
+FILEVERSION ML_VER_MAJ, ML_VER_MIN, ML_VER_PAT, 0
+PRODUCTVERSION ML_VER_MAJ, ML_VER_MIN, ML_VER_PAT, 0
+FILEFLAGSMASK 0
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "MinLauncher"
+            VALUE "FileDescription", "MinLauncher Setup"
+            VALUE "FileVersion", ML_VER_STR
+            VALUE "ProductName", "MinLauncher"
+            VALUE "ProductVersion", ML_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

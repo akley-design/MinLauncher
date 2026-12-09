@@ -144,7 +144,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # Node 22 and not 20: the test runner of Node takes a glob
-          # pattern only since 22, and the scripts are tested with one.
+          # pattern only since 22, and `test:scripts` is written with one.
+          # The engines field of package.json says the same thing.
           node-version: 22
           cache: npm
 
@@ -191,8 +192,7 @@ jobs:
 
   java:
     name: The game (Java)
-    runs-on: ubuntu-latest
-    steps:
+    runs-on: ubuntu-latest    steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
@@ -212,7 +212,31 @@ jobs:
       - name: Check that the jars were built
         # The launcher looks for these two names, and not for any other:
         # the agent is the fat jar, because it carries the classes of the
-        # libraries it weaves into.
+        # libraries it weaves into. The mod also builds a `-sources` jar,
+        # which is not the one the launcher takes — a plain `test -f` over
+        # the glob would see two files and fail.
         run: |
           test -f agent/build/libs/minlaucher-agent-*.jar
-          test -f mod/build/libs/mod-*.jar
+          find mod/build/libs -maxdepth 1 -name 'mod-*.jar' ! -name '*-sources.jar' | grep -q .
+
+  audit:
+    name: The dependencies (advisories)
+    # The advisory database changes under us: a new advisory must not turn an
+    # unrelated change red. The job reports first; make it blocking once the
+    # current findings are cleared.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit the Rust dependencies
+        run: cargo audit
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Audit the npm dependencies
+        run: npm audit --omit=dev

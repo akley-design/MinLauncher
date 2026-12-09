@@ -16,7 +16,7 @@ function toWebp(png) {
     [
       png,
       "-quality",
-      "92",
+      "82",
       "-define",
       "webp:alpha-quality=100",
       png.replace(/\.png$/, ".webp"),
@@ -167,7 +167,7 @@ try {
       810,
       "x760",
       gravity,
-      90,
+      82,
     );
     deriveArt(
       source,
@@ -176,7 +176,7 @@ try {
       750,
       "x690",
       "Center",
-      88,
+      80,
     );
     console.log(`Derived ${variant} wide/cover`);
   }

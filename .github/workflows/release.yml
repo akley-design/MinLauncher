@@ -18,9 +18,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The version to publish, with or without the `v`"
+        description: "The version to build, with or without the `v`"
         required: true
         type: string
+      dry_run:
+        description: "Build and verify the signed release without publishing it"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -61,9 +66,12 @@ jobs:
 
       - name: Check that the tag and the project agree on the version
         id: version
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.version || github.ref_name }}
         run: |
           set -euo pipefail
-          TAG="${{ github.event.inputs.version || github.ref_name }}"
+          TAG="$RELEASE_TAG"
+          TAG="$(node scripts/release-version.mjs "$TAG")"
           VERSION="${TAG#v}"
           CONF=$(node -p "require('./crates/ml-desktop/tauri.conf.json').version")
           CARGO=$(cargo metadata --no-deps --format-version 1 --quiet | node -e "
@@ -90,12 +98,23 @@ jobs:
           test -n "$VITE_SUPABASE_URL" || { echo "Set the VITE_SUPABASE_URL repository variable."; exit 1; }
           test -n "$VITE_SUPABASE_ANON_KEY" || { echo "Set the VITE_SUPABASE_ANON_KEY repository variable."; exit 1; }
 
+      - name: Check updater signing key and release notes
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="release-notes/$RELEASE_TAG.md"
+          node scripts/release-preflight.mjs "$NOTES_FILE"
+
       - name: Prepare Windows Authenticode signing
         id: windows-signing
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PFX_BASE64)) {
             throw "WINDOWS_CERTIFICATE_PFX_BASE64 is required to publish a Windows release."
@@ -127,12 +146,26 @@ jobs:
             throw "The Windows signing certificate has expired."
           }
 
+          # MSI ProductVersion is numeric, so derive a monotonic value from SemVer.
+          $msiVersion = (& node scripts/msi-version.mjs $env:RELEASE_VERSION).Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "The app version cannot be represented as an ordered MSI ProductVersion."
+          }
+
           $configPath = Join-Path $env:RUNNER_TEMP "tauri-windows-signing.json"
-          $tauriConfig = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate.Thumbprint } } }
+          $tauriConfig = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $certificate.Thumbprint
+                wix = @{ version = $msiVersion }
+              }
+            }
+          }
           $json = ConvertTo-Json -InputObject $tauriConfig -Depth 5
           [System.IO.File]::WriteAllText($configPath, $json, [System.Text.UTF8Encoding]::new($false))
           "config_path=$configPath" >> $env:GITHUB_OUTPUT
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+          "msi_version=$msiVersion" >> $env:GITHUB_OUTPUT
           "enabled=true" >> $env:GITHUB_OUTPUT
 
       - name: Build the installers
@@ -196,23 +229,45 @@ jobs:
           }
 
       - name: Build the manifest of the update
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          NOTES_FILE="release-notes/${{ steps.version.outputs.tag }}.md"
+          NOTES_FILE="release-notes/$RELEASE_TAG.md"
           test -s "$NOTES_FILE" || { echo "Release notes are missing: $NOTES_FILE"; exit 1; }
           node scripts/latest-json.mjs \
             --bundle-dir "$CARGO_TARGET_DIR/release/bundle" \
-            --version "${{ steps.version.outputs.version }}" \
-            --base-url "https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}" \
+            --version "$RELEASE_VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" \
             --notes "$(cat "$NOTES_FILE")" \
             --out "$RUNNER_TEMP/latest.json"
 
+      - name: Prepare the release bundle
+        run: cp "$RUNNER_TEMP/latest.json" "$CARGO_TARGET_DIR/release/bundle/latest.json"
+
+      - name: Upload signed dry-run artifacts
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinLauncher-${{ steps.version.outputs.tag }}-signed-dry-run
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.exe.sig
+            target/release/bundle/msi/*.msi
+            target/release/bundle/msi/*.msi.sig
+            target/release/bundle/latest.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Publish the release
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run == false
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.version.outputs.tag }}"
+          TAG="$RELEASE_TAG"
           BUNDLE="$CARGO_TARGET_DIR/release/bundle"
-          cp "$RUNNER_TEMP/latest.json" "$BUNDLE/latest.json"
           gh release view "$TAG" > /dev/null 2>&1 ||
             gh release create "$TAG" --title "MinLauncher $TAG" --generate-notes
           gh release upload "$TAG" \

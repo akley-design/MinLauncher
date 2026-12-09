@@ -71,6 +71,11 @@
     Without this switch the click belongs to the operator: the script
     starts the launcher, waits, and the operator presses the button.
 
+.PARAMETER Background
+    Start the launcher minimized and keep the game behind other windows.
+    With -AutoPlay, invoke "Play" through UI Automation without moving
+    the mouse or taking focus from another app.
+
 .EXAMPLE
     .\scripts\measure.ps1 -Runs 3 -Out benchmarks\ours.json
 
@@ -88,10 +93,12 @@ param(
     [string] $Scenario = "default",
     [string] $GameVersion = "",
     [switch] $NoGame,
-    [switch] $AutoPlay
+    [switch] $AutoPlay,
+    [switch] $Background
 )
 
 $ErrorActionPreference = "Stop"
+$script:MeasureInBackground = [bool]$Background
 
 # --------------------------------------------------------------------------
 # The launcher that is measured
@@ -278,8 +285,19 @@ public static class ClickWatch
 /// comparison: the window of the process is visible.
 public static class WindowWatch
 {
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder buffer, int count);
@@ -304,6 +322,20 @@ public static class WindowWatch
     {
         if (hwnd == IntPtr.Zero) { return false; }
         return IsWindowVisible(hwnd);
+    }
+
+    /// Put a visible window behind other windows without activating it.
+    public static bool SendToBack(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) { return false; }
+        return SetWindowPos(hwnd, new IntPtr(1), 0, 0, 0, 0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    /// Show a minimized window without activating it.
+    public static bool ShowWithoutActivate(IntPtr hwnd)
+    {
+        return hwnd != IntPtr.Zero && ShowWindow(hwnd, 8);
     }
 
     /// Whether the window is the window of the game and not the
@@ -358,6 +390,23 @@ public static class MouseClick
     /// The moment of the last click that the script made, in the ticks
     /// of the performance counter.
     private static long _lastClick;
+    private static string _lastFailure = "";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int left;
+        public int top;
+        public int right;
+        public int bottom;
+    }
 
     /// The moment of the last click that the script made, in
     /// milliseconds of the performance counter.
@@ -405,6 +454,18 @@ public static class MouseClick
     private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
@@ -437,6 +498,7 @@ public static class MouseClick
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint GA_ROOT = 2;
 
     private const int SM_XVIRTUALSCREEN = 76;
     private const int SM_YVIRTUALSCREEN = 77;
@@ -484,13 +546,52 @@ public static class MouseClick
 
     /// Clicks the point of the screen. Returns false when the system
     /// refused the input.
-    public static bool Click(int x, int y)
+    public static string LastFailure { get { return _lastFailure; } }
+
+    public static bool PointHitsWindow(int x, int y, IntPtr target)
     {
-        if (!SetCursorPos(x, y)) { return false; }
+        RECT bounds;
+        if (!GetWindowRect(target, out bounds) ||
+            x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom)
+        {
+            return false;
+        }
+
+        IntPtr hit = WindowFromPoint(new POINT { x = x, y = y });
+        return GetAncestor(hit, GA_ROOT) == target;
+    }
+
+    public static bool Click(int x, int y, IntPtr target)
+    {
+        _lastFailure = "";
+        if (!SetCursorPos(x, y))
+        {
+            _lastFailure = "SetCursorPos failed";
+            return false;
+        }
 
         // The cursor has to be there before the button goes down, or
         // the button is pressed at the place the cursor came from.
         System.Threading.Thread.Sleep(60);
+
+        POINT cursor;
+        if (!GetCursorPos(out cursor) || Math.Abs(cursor.x - x) > 2 || Math.Abs(cursor.y - y) > 2)
+        {
+            _lastFailure = "the system cursor did not reach the UI Automation button coordinates";
+            return false;
+        }
+
+        IntPtr hit = WindowFromPoint(new POINT { x = x, y = y });
+        IntPtr root = GetAncestor(hit, GA_ROOT);
+        if (root != target)
+        {
+            RECT targetRect;
+            string bounds = GetWindowRect(target, out targetRect)
+                ? string.Format("[{0},{1}..{2},{3}]", targetRect.left, targetRect.top, targetRect.right, targetRect.bottom)
+                : "unknown";
+            _lastFailure = string.Format("button point ({0},{1}) hit root 0x{2:X}, not target 0x{3:X}; target bounds {4}", x, y, root.ToInt64(), target.ToInt64(), bounds);
+            return false;
+        }
 
         int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -515,7 +616,12 @@ public static class MouseClick
         Interlocked.Exchange(ref _lastClick, Stopwatch.GetTimestamp());
 
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
-        return sent == inputs.Length;
+        if (sent != inputs.Length)
+        {
+            _lastFailure = "SendInput did not send the complete click";
+            return false;
+        }
+        return true;
     }
 }
 '@
@@ -617,10 +723,20 @@ function Stop-StaleProcesses {
         gigabytes, and a game that is running while the next one starts
         would be measured as the memory of the game.
     #>
+    param(
+        [Parameter(Mandatory)] [string] $LauncherPath,
+        [switch] $Games
+    )
+
+    $fullPath = [System.IO.Path]::GetFullPath($LauncherPath)
     Get-Process -Name "minlaucher" -ErrorAction SilentlyContinue |
+        Where-Object {
+            try { [System.IO.Path]::GetFullPath($_.Path) -ieq $fullPath }
+            catch { $false }
+        } |
         Stop-Process -Force -ErrorAction SilentlyContinue
 
-    Stop-LeftOverGames
+    if ($Games) { Stop-LeftOverGames }
 }
 
 function Set-AutomaticRestart {
@@ -717,11 +833,16 @@ function Get-LauncherPage {
         for it, and the call that asks for it is `FindAll` over the
         whole document.
     #>
-    $root = [System.Windows.Automation.AutomationElement]::RootElement
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::NameProperty, "MinLauncher")
-    $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-    if ($null -eq $window) { return $null }
+    param([System.Diagnostics.Process] $Process)
+
+    try {
+        $Process.Refresh()
+        $handle = $Process.MainWindowHandle
+        if ($handle -eq [IntPtr]::Zero) { return $null }
+        $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    } catch {
+        return $null
+    }
 
     $document = $window.FindFirst(
         [System.Windows.Automation.TreeScope]::Descendants,
@@ -749,13 +870,21 @@ function Find-Element {
         The element with exactly this name and this kind.
     #>
     param($Root, [string] $Name, [string] $Type = "")
-    foreach ($element in (Get-Elements $Root)) {
-        $current = $element.Current
-        if ($current.Name -ne $Name) { continue }
-        if ($Type -ne "" -and $current.ControlType.ProgrammaticName -notlike "*$Type*") { continue }
-        return $element
+    $condition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    if ($Type -ne "") {
+        $controlType = switch ($Type) {
+            "Button" { [System.Windows.Automation.ControlType]::Button }
+            "Hyperlink" { [System.Windows.Automation.ControlType]::Hyperlink }
+            default { throw "unsupported UI Automation control type: $Type" }
+        }
+        $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $controlType)
+        $condition = New-Object System.Windows.Automation.AndCondition($condition, $typeCondition)
     }
-    return $null
+    return $Root.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        $condition)
 }
 
 function Find-ChooseButton {
@@ -809,18 +938,25 @@ function Click-Play {
         of the instrument, not a click of the player, and it happens
         before the button that is measured.
     #>
-    param([int] $TimeoutSeconds)
+    param(
+        [System.Diagnostics.Process] $Process,
+        [int] $TimeoutSeconds,
+        [switch] $Background
+    )
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $clicked = $false
+    $backgroundClickMs = 0.0
 
     while ((Get-Date) -lt $deadline) {
-        $page = Get-LauncherPage
+        Write-Verbose "waiting for launcher page accessibility tree"
+        $page = Get-LauncherPage -Process $Process
         if ($null -eq $page) {
             Start-Sleep -Milliseconds 500
             continue
         }
 
+        Write-Verbose "searching for Play in launcher accessibility tree"
         $button = Find-Element $page.Document $script:PlayName "Button"
         if ($null -eq $button) {
             # The launcher may have opened on another screen. The link
@@ -833,6 +969,7 @@ function Click-Play {
             continue
         }
 
+        Write-Verbose "checking whether Play is enabled"
         if (-not $button.Current.IsEnabled) {
             # The button is greyed out until an account is chosen.
             $choose = Find-ChooseButton $page.Document
@@ -841,6 +978,18 @@ function Click-Play {
                 Start-Sleep -Seconds 2
             }
             continue
+        }
+
+        if ($Background) {
+            Write-Host "  invoking Play through UI Automation in background mode"
+            $backgroundClickMs = Get-TimestampMs
+            Write-Verbose "calling UI Automation InvokePattern on Play"
+            if (-not (Invoke-Element $button)) {
+                throw "the Play button does not support UI Automation invoke"
+            }
+            Write-Verbose "UI Automation InvokePattern returned"
+            $clicked = $true
+            break
         }
 
         # The window has to be in front: the click goes to the window
@@ -862,8 +1011,8 @@ function Click-Play {
         $x = [int]($rect.Left + $rect.Width / 2)
         $y = [int]($rect.Top + $rect.Height / 2)
         Write-Host ("  clicking Play at {0},{1}" -f $x, $y)
-        if (-not [MouseClick]::Click($x, $y)) {
-            throw "the click could not be made"
+        if (-not [MouseClick]::Click($x, $y, $page.Window.Current.NativeWindowHandle)) {
+            throw "the click could not be made: $([MouseClick]::LastFailure)"
         }
         $clicked = $true
         break
@@ -873,7 +1022,34 @@ function Click-Play {
         throw "the button Play was not found within $TimeoutSeconds seconds"
     }
 
-    return [MouseClick]::LastClickMs()
+    # The button changes to "Starting…" (or disappears into the running
+    # state) as soon as the frontend accepts the launch request. If it is
+    # still enabled after this short acknowledgement window, the physical
+    # click missed the UI or the request failed before the game process was
+    # created; do not turn that into an unexplained game-window timeout.
+    $ackDeadline = (Get-Date).AddSeconds(2)
+    while ((Get-Date) -lt $ackDeadline) {
+        $page = Get-LauncherPage -Process $Process
+        if ($null -eq $page) {
+            Start-Sleep -Milliseconds 100
+            continue
+        }
+
+        $starting = Find-Element $page.Document "Запуск…" "Button"
+        if ($null -ne $starting) {
+            if ($Background) { return $backgroundClickMs }
+            return [MouseClick]::LastClickMs()
+        }
+
+        $play = Find-Element $page.Document $script:PlayName "Button"
+        if ($null -eq $play -or -not $play.Current.IsEnabled) {
+            if ($Background) { return $backgroundClickMs }
+            return [MouseClick]::LastClickMs()
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+    throw "the Play click was not acknowledged: the button remained enabled"
 }
 
 function Wait-ForWindow {
@@ -931,7 +1107,8 @@ function Wait-ForGame {
     #>
     param(
         [int[]] $KnownIds,
-        [int] $TimeoutSeconds
+        [int] $TimeoutSeconds,
+        [System.Diagnostics.Process] $LauncherProcess
     )
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -957,6 +1134,14 @@ function Wait-ForGame {
                 }
             }
             if ([WindowWatch]::IsGameWindow($handle)) {
+                $appearedAt = Get-TimestampMs
+                if ($script:MeasureInBackground) {
+                    if ([WindowWatch]::SendToBack($handle)) {
+                        Write-Host "  the game window was sent behind other apps"
+                    } else {
+                        Write-Warning "  the game window could not be sent behind other apps"
+                    }
+                }
                 # The window that was taken is written down, so that the
                 # number can be checked against the game that was really
                 # running.
@@ -964,14 +1149,27 @@ function Wait-ForGame {
                     $process.ProcessName, $process.Id, [WindowWatch]::Describe($handle))
                 return [pscustomobject]@{
                     Process    = $process
-                    AppearedAt = (Get-TimestampMs)
+                    AppearedAt = $appearedAt
                 }
             }
         }
         Start-Sleep -Milliseconds 10
     }
 
-    throw "the window of the game did not appear within $TimeoutSeconds seconds"
+    $diagnostic = ""
+    $page = Get-LauncherPage -Process $LauncherProcess
+    if ($null -ne $page) {
+        $play = Find-Element $page.Document $script:PlayName "Button"
+        if ($null -ne $play) {
+            $diagnostic = "; Play button remains enabled=$($play.Current.IsEnabled)"
+        } else {
+            $launching = Find-Element $page.Document "Запуск…" "Button"
+            if ($null -ne $launching) {
+                $diagnostic = "; launcher still reports that it is starting"
+            }
+        }
+    }
+    throw "the window of the game did not appear within $TimeoutSeconds seconds$diagnostic"
 }
 
 function Close-Game {
@@ -999,8 +1197,8 @@ function Close-Game {
 
 function Wait-ForPage {
     <#
-        Waits until the interface of the launcher is drawn, and returns
-        the moment it was.
+        Waits until the Play button is available and enabled, and
+        returns the moment the launcher can start an installed game.
 
         This is an observation and not a metric of the protocol. The
         window of the launcher becomes visible long before the page of
@@ -1010,22 +1208,45 @@ function Wait-ForPage {
         apply to a launcher of any kind - and this one says when a
         player could have pressed the button.
 
-        The page is read through the tree of the accessibility of
-        Windows. The tree of a web view is built only when somebody
-        asks for it, and the call that asks for it is `FindAll` over
-        the whole document.
+        The page is read through the accessibility tree of Windows.
+        Find-Element uses an exact named-control query and returns the
+        first match without copying the full tree into PowerShell.
     #>
-    param([int] $TimeoutSeconds)
+    param(
+        [System.Diagnostics.Process] $Process,
+        [int] $TimeoutSeconds
+    )
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $page = Get-LauncherPage
+        $page = Get-LauncherPage -Process $Process
         if ($null -ne $page) {
-            # The count of an empty tree is 0 and not nothing: the list
-            # is made a list, so that the count is a number.
-            $elements = @(Get-Elements $page.Document)
-            if ($elements.Count -gt 0) {
-                return (Get-TimestampMs)
+            # Shell elements can exist while the versions and accounts
+            # are still loading; the enabled Play button marks readiness.
+            $play = Find-Element $page.Document $script:PlayName "Button"
+            if ($null -ne $play -and $play.Current.IsEnabled) {
+                # A foreground window can cover the launcher that was
+                # just started. Accessibility still exposes its button,
+                # but the player cannot use it until the launcher is
+                # brought forward. Use the same activation path as the
+                # measured click before checking the on-screen hit test.
+                if (-not [MouseClick]::Focus($page.Window.Current.NativeWindowHandle)) {
+                    Start-Sleep -Milliseconds 20
+                    continue
+                }
+
+                $rect = $play.Current.BoundingRectangle
+                if (-not $rect.IsEmpty) {
+                    $x = [int]($rect.Left + $rect.Width / 2)
+                    $y = [int]($rect.Top + $rect.Height / 2)
+                    if ([MouseClick]::PointHitsWindow(
+                        $x,
+                        $y,
+                        $page.Window.Current.NativeWindowHandle
+                    )) {
+                        return (Get-TimestampMs)
+                    }
+                }
             }
         }
         Start-Sleep -Milliseconds 20
@@ -1046,15 +1267,26 @@ function Start-Launcher {
     )
 
     $started = Get-TimestampMs
-    $process = Start-Process -FilePath $Path -WorkingDirectory (Split-Path -Parent $Path) -PassThru
+    if ($script:MeasureInBackground) {
+        $process = Start-Process -FilePath $Path -WorkingDirectory (Split-Path -Parent $Path) -WindowStyle Minimized -PassThru
+    } else {
+        $process = Start-Process -FilePath $Path -WorkingDirectory (Split-Path -Parent $Path) -PassThru
+    }
     $appeared = Wait-ForWindow -Process $process -TimeoutSeconds $TimeoutSeconds -What "launcher"
-    $page = Wait-ForPage -TimeoutSeconds $TimeoutSeconds
+    $page = Wait-ForPage -Process $process -TimeoutSeconds $TimeoutSeconds
 
     $pageMilliseconds = $null
     if ($null -ne $page) {
         $pageMilliseconds = ($page - $started)
     } else {
         Write-Warning "  the interface of the launcher was not drawn; the observation is not made"
+    }
+    if ($script:MeasureInBackground) {
+        $shown = [WindowWatch]::ShowWithoutActivate($process.MainWindowHandle)
+        $behind = [WindowWatch]::SendToBack($process.MainWindowHandle)
+        if (-not $shown -or -not $behind) {
+            Write-Warning "  the launcher window could not be kept behind other apps"
+        }
     }
 
     return [pscustomobject]@{
@@ -1142,6 +1374,49 @@ function Add-Sample {
         $Samples[$Metric] = New-Object System.Collections.ArrayList
     }
     [void] $Samples[$Metric].Add($Value)
+}
+
+function Read-FirstFrameSamples {
+    param([string] $Directory)
+
+    $snapshot = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter "*.json" -File -ErrorAction SilentlyContinue) {
+        try {
+            $document = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            $values = @($document.samples.first_frame_after_jvm_ms)
+            if ($null -ne $document.samples.first_frame_after_jvm_ms) {
+                $snapshot[$file.FullName] = [double[]] $values
+            }
+        } catch {
+            Write-Warning "cannot read first-frame samples from $($file.Name) : $($_.Exception.Message)"
+        }
+    }
+    return $snapshot
+}
+
+function Get-NewFirstFrameSamples {
+    param(
+        [hashtable] $Before,
+        [hashtable] $After
+    )
+
+    $added = [System.Collections.Generic.List[double]]::new()
+    foreach ($path in $Before.Keys) {
+        if (-not $After.ContainsKey($path)) {
+            throw "first-frame sample history disappeared during a run: $path"
+        }
+    }
+    foreach ($path in $After.Keys) {
+        $oldCount = if ($Before.ContainsKey($path)) { $Before[$path].Count } else { 0 }
+        $values = $After[$path]
+        if ($values.Count -lt $oldCount) {
+            throw "first-frame sample history shrank during a run: $path"
+        }
+        for ($index = $oldCount; $index -lt $values.Count; $index++) {
+            $added.Add([double] $values[$index])
+        }
+    }
+    return $added.ToArray()
 }
 
 function Read-Samples {
@@ -1384,6 +1659,7 @@ $meta = [ordered]@{
     os          = "windows"
     recorded_at = (Get-Date).ToUniversalTime().ToString("o", [System.Globalization.CultureInfo]::InvariantCulture)
 }
+if ($Background) { $meta["background"] = $true }
 
 # The runs in which the game did not come. A run without a game has no
 # numbers of the game, and a number that is missing is not a number that
@@ -1415,13 +1691,13 @@ Write-Host "  the file of the measurements is $Out"
 
 # The machine has to be in a known state: a launcher that is already
 # running would take the window away from the one that is measured.
-Stop-StaleProcesses
+Stop-StaleProcesses -LauncherPath $Launcher -Games:(-not $NoGame)
 
 # The auto-restart of the launcher is switched off for the time of the
 # measurement: a game that falls over would be started again by the
 # launcher, and the second game of that run would be measured by the
 # next one.
-$restartBackup = Set-AutomaticRestart
+$restartBackup = if ($NoGame) { $null } else { Set-AutomaticRestart }
 
 [ClickWatch]::Install()
 try {
@@ -1485,10 +1761,11 @@ try {
                 # that appears after it. A game that was left over from
                 # the run before would otherwise be taken for it.
                 $known = @(Get-JavaProcesses | ForEach-Object { $_.Id })
+                $firstFrameBefore = Read-FirstFrameSamples -Directory $benchmarksDir
 
                 if ($AutoPlay) {
                     Write-Host "  clicking Play in the launcher to start the game"
-                    $click = Click-Play -TimeoutSeconds $TimeoutSeconds
+                    $click = Click-Play -Process $instance.Process -TimeoutSeconds $TimeoutSeconds -Background:$Background
                 } else {
                     Write-Host "  click Play in the launcher to start the game"
                     $click = 0
@@ -1502,7 +1779,10 @@ try {
                 # third one did not happen.
                 $game = $null
                 try {
-                    $game = Wait-ForGame -KnownIds $known -TimeoutSeconds $TimeoutSeconds
+                    $game = Wait-ForGame `
+                        -KnownIds $known `
+                        -TimeoutSeconds $TimeoutSeconds `
+                        -LauncherProcess $instance.Process
                 } catch {
                     $failedRuns++
                     $meta["failed_runs"] = $failedRuns
@@ -1562,6 +1842,14 @@ try {
                     # The launcher reads the report of the agent and writes the
                     # measurements of the game as soon as the game is gone.
                     Start-Sleep -Seconds 10
+                    $firstFrameAfter = Read-FirstFrameSamples -Directory $benchmarksDir
+                    $firstFrameAdded = @(Get-NewFirstFrameSamples -Before $firstFrameBefore -After $firstFrameAfter)
+                    if ($firstFrameAdded.Count -eq 1) {
+                        Add-Sample -Samples $samples -Metric "first_frame_after_jvm_ms" -Value $firstFrameAdded[0]
+                        Write-Host ("  the first frame was drawn {0:N1} ms after the JVM started" -f $firstFrameAdded[0])
+                    } else {
+                        Write-Warning ("  first-frame measurement is incomplete: expected one new sample, found {0}" -f $firstFrameAdded.Count)
+                    }
                 }
             }
         } finally {
@@ -1573,7 +1861,7 @@ try {
             if ($null -ne $instance) {
                 Stop-ProcessQuietly -Process $instance.Process
             }
-            Stop-LeftOverGames
+            if (-not $NoGame) { Stop-LeftOverGames }
 
             # The samples of the run that is done are on the disk: the
             # measurement of thirty runs is an hour of work, and it must
@@ -1586,11 +1874,13 @@ try {
     [ClickWatch]::Remove()
 
     # The numbers the launcher took itself.
-    Merge-LauncherMeasurements -Samples $samples -BenchmarksDir $benchmarksDir -Scenario $Scenario
+    if (-not $NoGame) {
+        Merge-LauncherMeasurements -Samples $samples -BenchmarksDir $benchmarksDir -Scenario $Scenario
+    }
 
     Save-Samples -Meta $meta -Samples $samples -Scenario $Scenario -Path $Out
 
-    Restore-AutomaticRestart -Backup $restartBackup
+    if (-not $NoGame) { Restore-AutomaticRestart -Backup $restartBackup }
 }
 
 Write-Host "the measurements are in $Out"

@@ -21,6 +21,7 @@ export async function launcherFixture(page, state = "ready") {
         default_jre: "auto",
         show_console: false,
         telemetry_enabled: false,
+        analytics_consent: null,
         downloads: {
           max_concurrent: 8,
           max_retries: 3,
