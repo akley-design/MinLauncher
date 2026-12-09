@@ -782,6 +782,16 @@ fn compose_forge_profile(
     Ok(base)
 }
 
+/// The Maven identity of a library name (`group:artifact[:classifier]`),
+/// used to let a loader's library replace the game's copy of the same
+/// artifact at another version.
+fn library_identity(name: &str) -> String {
+    match ml_minecraft::library::Coordinate::parse(name) {
+        Ok(coordinate) => coordinate.identity(),
+        Err(_) => name.to_string(),
+    }
+}
+
 fn merge_version_profile(base: &mut Value, child: &Value, version_id: &str) {
     base["id"] = Value::String(version_id.to_string());
     base["type"] = Value::String("release".to_string());
@@ -807,16 +817,24 @@ fn merge_version_profile(base: &mut Value, child: &Value, version_id: &str) {
         let libraries = base["libraries"].as_array_mut();
         if let Some(libraries) = libraries {
             for child_library in child_libraries {
-                let name = child_library.get("name").and_then(Value::as_str);
-                if let Some(index) = name.and_then(|name| {
-                    libraries.iter().position(|library| {
-                        library.get("name").and_then(Value::as_str) == Some(name)
-                    })
-                }) {
-                    libraries[index] = child_library.clone();
-                } else {
-                    libraries.push(child_library.clone());
+                // The child's library replaces the base library with
+                // the same identity (group:artifact[:classifier]),
+                // whatever its version: two versions of one artifact
+                // on the classpath is exactly what loader families
+                // refuse (duplicate ASM, duplicate LWJGL).
+                let child_identity = child_library
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(library_identity);
+                if let Some(identity) = &child_identity {
+                    libraries.retain(|library| {
+                        library
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_none_or(|name| library_identity(name) != *identity)
+                    });
                 }
+                libraries.push(child_library.clone());
             }
         } else {
             base["libraries"] = Value::Array(child_libraries.clone());
@@ -2279,6 +2297,49 @@ mod tests {
             library["downloads"]["classifiers"][classifier]["url"]
                 .as_str()
                 .is_some_and(|u| u.ends_with(&format!("-{classifier}.jar")))
+        );
+    }
+
+    #[test]
+    fn a_loader_library_replaces_the_game_library_of_the_same_identity() {
+        // Legacy Fabric ships its own LWJGL: the game's 2.9.1 platform
+        // library must not stay next to the loader's 2.9.4 one.
+        let base = serde_json::json!({
+            "id": "1.7.10",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "libraries": [
+                {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.1"},
+                {"name": "org.lwjgl.lwjgl:lwjgl:2.9.1"}
+            ]
+        });
+        let child = serde_json::json!({
+            "id": "fabric-loader-0.18.4-1.7.10",
+            "inheritsFrom": "1.7.10",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [
+                {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4+legacyfabric.18", "url": "https://maven.legacyfabric.net/", "natives": {"windows": "natives-windows"}}
+            ]
+        });
+        let result = compose_knot_profile(
+            &serde_json::to_vec(&base).unwrap(),
+            "fabric-loader-0.18.4-1.7.10",
+            "1.7.10",
+            child,
+        )
+        .unwrap();
+        let names: Vec<&str> = result["libraries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|library| library.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "org.lwjgl.lwjgl:lwjgl:2.9.1",
+                "org.lwjgl.lwjgl:lwjgl-platform:2.9.4+legacyfabric.18"
+            ]
         );
     }
 
