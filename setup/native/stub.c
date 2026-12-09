@@ -388,6 +388,48 @@ static void ml_desktop_link(const WCHAR *exe_path, const WCHAR *work_dir, const 
     }
 }
 
+
+/* Remove an installation. Only a directory carrying our install
+ * marker is touched, and only the files the installer itself wrote:
+ * the exe, the marker and the desktop shortcut. */
+static int ml_uninstall(const WCHAR *dir) {
+    WCHAR path[ML_MAX_PATH_LEN];
+    char body[512];
+    HANDLE file;
+    DWORD got = 0;
+    if (!dir || !dir[0])
+        return 0;
+    _snwprintf(path, ML_MAX_PATH_LEN, L"%s\\ml-install.json", dir);
+    path[ML_MAX_PATH_LEN - 1] = 0;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return 0;
+    memset(body, 0, sizeof(body));
+    ReadFile(file, body, sizeof(body) - 1, &got, NULL);
+    CloseHandle(file);
+    if (!strstr(body, "\"app\":\"" APP_NAME "\""))
+        return 0;
+    {
+        WCHAR desktop[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desktop))) {
+            _snwprintf(path, MAX_PATH, L"%s\\%s.lnk", desktop, APP_NAME_W);
+            path[MAX_PATH - 1] = 0;
+            DeleteFileW(path);
+        }
+    }
+    _snwprintf(path, ML_MAX_PATH_LEN, L"%s\\%hs", dir, PAYLOAD_EXE);
+    path[ML_MAX_PATH_LEN - 1] = 0;
+    DeleteFileW(path);
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+        return 0;
+    _snwprintf(path, ML_MAX_PATH_LEN, L"%s\\ml-install.json", dir);
+    path[ML_MAX_PATH_LEN - 1] = 0;
+    DeleteFileW(path);
+    RemoveDirectoryW(dir);
+    return 1;
+}
+
 /* Full install: download payload to temp, verify, unpack, shortcuts.
  * Returns 1 on success. All failures leave no half-installed directory
  * behind beyond what the user chose (the temp file is always removed).
@@ -976,6 +1018,12 @@ int WINAPI WinMain(HINSTANCE self, HINSTANCE prev, LPSTR cmd, int show) {
                 AllocConsole();
             LocalFree(argv);
             return ml_manifest();
+        }
+        if (n > 1 && _stricmp(narrow[1], "--uninstall") == 0) {
+            const WCHAR *target = (n > 2) ? argv[2] : L"";
+            int ok = ml_uninstall(target);
+            LocalFree(argv);
+            return ok ? 0 : 1;
         }
         if (n > 1 && ml_parse_silent(n, argv, dir, ML_MAX_PATH_LEN) && dir[0]) {
             ml_job job;
