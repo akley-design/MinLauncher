@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.LinkedHashMap;
@@ -58,6 +59,15 @@ public final class MinLauncherAgent {
      */
     static final String INTERVAL_PROPERTY = "minlaucher.agent.interval";
 
+    /** The directory the launcher uses to start or cancel a benchmark. */
+    static final String BENCHMARK_CONTROL_PROPERTY = "minlaucher.agent.benchmark.control";
+
+    /** Time to settle into the selected world and view before measuring. */
+    static final long BENCHMARK_WARMUP_NANOS = 10_000_000_000L;
+
+    /** The fixed measurement window. */
+    static final long BENCHMARK_DURATION_NANOS = 30_000_000_000L;
+
     /** How often the report is written, in seconds. */
     static final int DEFAULT_INTERVAL_SECONDS = 5;
 
@@ -106,7 +116,10 @@ public final class MinLauncherAgent {
             Map<String, String> options = parseArguments(arguments);
             Path output = outputPath(options);
             REPORT.setOutput(output);
-            REPORT.setStartedAt(System.nanoTime());
+            long jvmUptimeNanos = ManagementFactory.getRuntimeMXBean().getUptime() * 1_000_000L;
+            long agentStartedAt = System.nanoTime();
+            REPORT.setStartedAt(agentStartedAt);
+            REPORT.setJvmStartedAt(agentStartedAt - jvmUptimeNanos);
 
             // The counter of the frames is put in place before the
             // transformer is added, so that the woven code never
@@ -115,6 +128,10 @@ public final class MinLauncherAgent {
             instrumentation.addTransformer(new FrameHook(counter), true);
 
             startReporter(options);
+            Path benchmarkControl = benchmarkControlPath();
+            if (benchmarkControl != null) {
+                startBenchmarkController(benchmarkControl, counter);
+            }
 
             REPORT.note("the agent is attached");
         } catch (Throwable failure) {
@@ -185,6 +202,10 @@ public final class MinLauncherAgent {
      * @return the interval
      */
     static int intervalSeconds(Map<String, String> options) {
+        String benchmarkControl = System.getProperty(BENCHMARK_CONTROL_PROPERTY);
+        if (benchmarkControl != null && !benchmarkControl.trim().isEmpty()) {
+            return 1;
+        }
         String value = System.getProperty(INTERVAL_PROPERTY);
         if (value == null || value.trim().isEmpty()) {
             value = options.get(INTERVAL_ARGUMENT);
@@ -198,6 +219,70 @@ public final class MinLauncherAgent {
         } catch (NumberFormatException ignored) {
             return DEFAULT_INTERVAL_SECONDS;
         }
+    }
+
+    /** The command directory of an optional in-game benchmark. */
+    static Path benchmarkControlPath() {
+        String value = System.getProperty(BENCHMARK_CONTROL_PROPERTY);
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        return Paths.get(value.trim()).toAbsolutePath();
+    }
+
+    /**
+     * Watch for a player request to start or cancel the measurement.
+     *
+     * <p>The launcher creates marker files by atomic rename. This
+     * thread only polls those files and the timer; it never runs on the
+     * path of a rendered frame.
+     */
+    private static void startBenchmarkController(Path control, FrameCounter counter) {
+        Thread controller = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Files.createDirectories(control);
+                } catch (IOException failure) {
+                    REPORT.note("cannot create the benchmark control directory: " + failure);
+                    return;
+                }
+
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        if (Files.deleteIfExists(control.resolve("cancel"))) {
+                            Files.deleteIfExists(control.resolve("start"));
+                            counter.cancelBenchmark();
+                        } else if (Files.deleteIfExists(control.resolve("start"))) {
+                            counter.beginBenchmark(
+                                    BENCHMARK_WARMUP_NANOS,
+                                    BENCHMARK_DURATION_NANOS,
+                                    System.nanoTime());
+                            Path started = control.resolve("started");
+                            if (!Files.exists(started)) {
+                                Files.createFile(started);
+                            }
+                        }
+                        counter.benchmarkSnapshot(System.nanoTime(), memoryUsed());
+                        Thread.sleep(100L);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    } catch (IOException failure) {
+                        REPORT.note("cannot read the benchmark control: " + failure);
+                        try {
+                            Thread.sleep(100L);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                }
+            }
+        }, "minlauncher-benchmark-controller");
+
+        controller.setDaemon(true);
+        controller.start();
     }
 
     /**

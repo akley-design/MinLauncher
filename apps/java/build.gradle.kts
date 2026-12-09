@@ -2,7 +2,7 @@
 //
 // The agent is built for Java 8, because that is the oldest runtime the
 // launcher has to support for the versions that predate the modules of
-// Minecraft. The mod is built for Java 17, because that is what the
+// Minecraft. The mod is built for Java 21, because that is what the
 // Fabric loader needs.
 //
 // Nothing in this build is allowed to fail quietly: a build that breaks

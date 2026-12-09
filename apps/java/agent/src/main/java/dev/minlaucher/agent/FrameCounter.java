@@ -26,9 +26,18 @@ public final class FrameCounter {
     /** The time the previous frame was put on the screen, in nanoseconds. */
     private long lastFrameAt;
 
+    /** The time the first frame was put on the screen, in nanoseconds. */
+    private long firstFrameAt;
+
+    /** Whether a first frame has been observed. */
+    private boolean hasFirstFrame;
+
     /** The failures that happened while the agent worked. */
     private final java.util.List<String> failures =
             java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+
+    /** The optional, player-started benchmark window. */
+    private BenchmarkWindow benchmarkWindow;
 
     /**
      * Record a frame.
@@ -60,14 +69,43 @@ public final class FrameCounter {
      * @param now the time the frame was put on the screen
      */
     private synchronized void add(long now) {
+        if (!hasFirstFrame) {
+            firstFrameAt = now;
+            hasFirstFrame = true;
+        }
         long previous = lastFrameAt;
         lastFrameAt = now;
         if (previous != 0L) {
             long delta = now - previous;
             if (delta > 0L) {
                 statistics.add(delta);
+                if (benchmarkWindow != null) {
+                    benchmarkWindow.recordFrame(previous, now);
+                }
             }
         }
+    }
+
+    synchronized void beginBenchmark(long warmupNanos, long durationNanos, long now) {
+        if (benchmarkWindow != null
+                && benchmarkWindow.snapshot(now, 0L).phase() != BenchmarkWindow.Phase.CANCELLED) {
+            return;
+        }
+        benchmarkWindow = new BenchmarkWindow(warmupNanos, durationNanos);
+        benchmarkWindow.start(now);
+    }
+
+    synchronized void cancelBenchmark() {
+        if (benchmarkWindow != null) {
+            benchmarkWindow.cancel();
+        }
+    }
+
+    synchronized BenchmarkWindow.Snapshot benchmarkSnapshot(long now, long heapUsedBytes) {
+        if (benchmarkWindow == null) {
+            return null;
+        }
+        return benchmarkWindow.snapshot(now, heapUsedBytes);
     }
 
     private FrameCounter() {
@@ -83,6 +121,9 @@ public final class FrameCounter {
      */
     synchronized void reset() {
         lastFrameAt = 0L;
+        firstFrameAt = 0L;
+        hasFirstFrame = false;
+        benchmarkWindow = null;
         statistics.clear();
     }
 
@@ -111,6 +152,24 @@ public final class FrameCounter {
      */
     public long attachedAt() {
         return attachedAt;
+    }
+
+    /**
+     * The time the first frame was put on the screen.
+     *
+     * @return the time, in nanoseconds, or zero before the first frame
+     */
+    synchronized long firstFrameAt() {
+        return firstFrameAt;
+    }
+
+    /**
+     * Whether a frame has been presented.
+     *
+     * @return true after the first frame
+     */
+    synchronized boolean hasFirstFrame() {
+        return hasFirstFrame;
     }
 
     /**

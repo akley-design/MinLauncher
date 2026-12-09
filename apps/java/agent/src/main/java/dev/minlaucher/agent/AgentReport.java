@@ -19,6 +19,12 @@ final class AgentReport {
     /** When the agent was attached, in nanoseconds. */
     private long startedAt;
 
+    /** Estimated start of the JVM, in the same monotonic clock as the frames. */
+    private long jvmStartedAt;
+
+    /** Whether the JVM start time has been supplied. */
+    private boolean hasJvmStartedAt;
+
     /** The notes of the run. */
     private final List<String> notes = new ArrayList<String>();
 
@@ -56,6 +62,16 @@ final class AgentReport {
      */
     synchronized long startedAt() {
         return startedAt;
+    }
+
+    /**
+     * Set the estimated JVM start time.
+     *
+     * @param jvmStartedAt the time, in nanoseconds
+     */
+    synchronized void setJvmStartedAt(long jvmStartedAt) {
+        this.jvmStartedAt = jvmStartedAt;
+        this.hasJvmStartedAt = true;
     }
 
     /**
@@ -99,6 +115,14 @@ final class AgentReport {
         out.append("  \"uptime_nanos\": ")
                 .append(System.nanoTime() - startedAt)
                 .append(",\n");
+        long firstFrameAt = counter.firstFrameAt();
+        out.append("  \"first_frame_after_jvm_ms\": ");
+        if (counter.hasFirstFrame() && hasJvmStartedAt) {
+            out.append(Report.number((firstFrameAt - jvmStartedAt) / 1_000_000.0));
+        } else {
+            out.append("null");
+        }
+        out.append(",\n");
 
         // The frames.
         out.append("  \"frames\": ").append(statistics.count()).append(",\n");
@@ -128,6 +152,42 @@ final class AgentReport {
         out.append("  \"heap_used_mib\": ")
                 .append(Report.number(memoryUsed / (1024.0 * 1024.0)))
                 .append(",\n");
+
+        BenchmarkWindow.Snapshot benchmark = counter.benchmarkSnapshot(System.nanoTime(), memoryUsed);
+        out.append("  \"benchmark_window\": ");
+        if (benchmark == null) {
+            out.append("null");
+        } else {
+            out.append("{\n")
+                    .append("    \"phase\": ")
+                    .append(Report.quote(benchmark.phase().name().toLowerCase(java.util.Locale.ROOT)))
+                    .append(",\n")
+                    .append("    \"warmup_remaining_ms\": ")
+                    .append(Report.number(benchmark.warmupRemainingNanos() / 1_000_000.0))
+                    .append(",\n")
+                    .append("    \"measurement_elapsed_ms\": ")
+                    .append(Report.number(benchmark.measurementElapsedNanos() / 1_000_000.0))
+                    .append(",\n")
+                    .append("    \"duration_ms\": ")
+                    .append(Report.number(benchmark.durationNanos() / 1_000_000.0))
+                    .append(",\n")
+                    .append("    \"frames\": ")
+                    .append(benchmark.frames())
+                    .append(",\n")
+                    .append("    \"average_fps\": ")
+                    .append(Report.number(benchmark.averageFps()))
+                    .append(",\n")
+                    .append("    \"one_percent_low_ms\": ")
+                    .append(Report.number(benchmark.onePercentLowMs()))
+                    .append(",\n")
+                    .append("    \"peak_heap_mib\": ")
+                    .append(Report.number(benchmark.peakHeapMib()))
+                    .append(",\n")
+                    .append("    \"complete\": ")
+                    .append(benchmark.completed())
+                    .append("\n  }");
+        }
+        out.append(",\n");
 
         // Whether the frames were counted at all. When this is false,
         // the numbers above are empty and the report says so.
