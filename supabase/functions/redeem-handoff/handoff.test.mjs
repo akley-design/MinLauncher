@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { completeHandoff } from "./handoff.mjs";
 
-function createAdmin({ failLink = false } = {}) {
+function createAdmin({
+  failLink = false,
+  email = "player@example.com",
+  confirmed = true,
+} = {}) {
   const events = [];
   const state = { consumed: false };
   return {
@@ -44,7 +48,12 @@ function createAdmin({ failLink = false } = {}) {
         async getUserById() {
           events.push("user");
           return {
-            data: { user: { email: "player@example.com" } },
+            data: {
+              user: {
+                email,
+                email_confirmed_at: confirmed ? "2026-01-01T00:00:00Z" : null,
+              },
+            },
             error: null,
           };
         },
@@ -81,3 +90,13 @@ test("only one concurrent request consumes a handoff", async () => {
   assert.equal(results.filter((result) => result.status === 401).length, 1);
   assert.equal(admin.events.filter((event) => event === "consume").length, 2);
 });
+
+for (const settings of [{ email: null }, { confirmed: false }]) {
+  test("unavailable or unconfirmed email cannot redeem the handoff", async () => {
+    const admin = createAdmin(settings);
+    const result = await completeHandoff(admin, "hash");
+    assert.equal(result.status, 400);
+    assert.match(result.error, /подтверждённый email/);
+    assert.deepEqual(admin.events, ["lookup", "user"]);
+  });
+}

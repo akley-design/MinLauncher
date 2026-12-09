@@ -19,10 +19,11 @@ export async function completeHandoff(admin, codeHash) {
   const { data: userData, error: userError } =
     await admin.auth.admin.getUserById(handoff.user_id);
   const email = userData?.user?.email;
-  if (userError || !email) {
+  if (userError || !email || !userData?.user?.email_confirmed_at) {
     return {
       status: 400,
-      error: "This account has no email available for secure sign-in",
+      error:
+        "Для входа в лаунчер нужен подтверждённый email от провайдера. Попробуйте другой способ входа.",
     };
   }
 
