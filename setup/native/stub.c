@@ -227,6 +227,29 @@ static void ml_debug(const WCHAR *phase, DWORD code) {
 
 /* --- install ----------------------------------------------------------- */
 
+
+/* An archive entry must stay inside the install directory: no
+ * absolute paths and no parent-directory components. The payload is
+ * hash-verified before this runs, so this is defence in depth. */
+static int ml_entry_is_safe(const char *name) {
+    size_t i;
+    if (!name || !name[0])
+        return 0;
+    if (name[0] == '/' || name[0] == '\\')
+        return 0;
+    if (name[1] == ':')
+        return 0;
+    for (i = 0; name[i]; i++) {
+        if (name[i] == '.' && name[i + 1] == '.') {
+            char before = (i == 0) ? '/' : name[i - 1];
+            char after = name[i + 2];
+            if ((before == '/' || before == '\\') && (after == 0 || after == '/' || after == '\\'))
+                return 0;
+        }
+    }
+    return 1;
+}
+
 static int ml_unzip_all(const WCHAR *zip_path, const WCHAR *dest_dir) {
     WCHAR wout[ML_MAX_PATH_LEN];
     mz_zip_archive zip;
@@ -276,6 +299,8 @@ static int ml_unzip_all(const WCHAR *zip_path, const WCHAR *dest_dir) {
             continue;
         if (st.m_is_directory)
             continue;
+        if (!ml_entry_is_safe(st.m_filename))
+            goto out;
         data = mz_zip_reader_extract_to_heap(&zip, i, &size, 0);
         if (!data)
             goto out;
