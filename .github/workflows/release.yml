@@ -186,6 +186,9 @@ jobs:
           # refuses to install the file, and that must break the release.
           ls "$BUNDLE/nsis"/*.exe.sig "$BUNDLE/msi"/*.msi.sig
 
+      - name: Check the installed size budget
+        run: node scripts/check-size.mjs "$CARGO_TARGET_DIR/release/minlaucher.exe"
+
       - name: Verify Windows Authenticode signatures
         shell: pwsh
         env:
