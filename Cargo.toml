@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0-beta"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -20,11 +20,11 @@ description = "Fast Minecraft launcher with an optimized Rust core and an optimi
 
 [workspace.dependencies]
 # --- internal ---
-ml-core = { path = "crates/ml-core", version = "0.4.0-beta" }
-ml-storage = { path = "crates/ml-storage", version = "0.4.0-beta" }
-ml-minecraft = { path = "crates/ml-minecraft", version = "0.4.0-beta" }
-ml-launch = { path = "crates/ml-launch", version = "0.4.0-beta" }
-ml-bench = { path = "crates/ml-bench", version = "0.4.0-beta" }
+ml-core = { path = "crates/ml-core", version = "1.0.0" }
+ml-storage = { path = "crates/ml-storage", version = "1.0.0" }
+ml-minecraft = { path = "crates/ml-minecraft", version = "1.0.0" }
+ml-launch = { path = "crates/ml-launch", version = "1.0.0" }
+ml-bench = { path = "crates/ml-bench", version = "1.0.0" }
 
 # --- errors & logging ---
 thiserror = "2.0.21"

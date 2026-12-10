@@ -1,6 +1,6 @@
 {
   "name": "minlaucher",
-  "version": "0.4.0-beta",
+  "version": "1.0.0",
   "private": true,
   "description": "MinLauncher — fast Minecraft launcher (Tauri + React)",
   "workspaces": [
@@ -30,6 +30,7 @@
     "tauri:build": "cd crates/ml-desktop && tauri build",
     "tauri:build:installer": "cd crates/ml-desktop && tauri build --config tauri.installer.conf.json",
     "tauri:build:inno": "npm run tauri:build:installer && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-inno-installer.ps1",
+    "setup:c": "powershell -NoProfile -ExecutionPolicy Bypass -File setup/build-c.ps1",
     "posttauri:build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/finalize-windows-installer.ps1",
     "tauri:build:store": "cd crates/ml-desktop && tauri build --config tauri.store.conf.json --no-bundle",
     "store:package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-store-msix.ps1",

@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "ml-bench"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "criterion",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "ml-core"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "ml-desktop"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2964,7 +2964,7 @@ dependencies = [
 
 [[package]]
 name = "ml-launch"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "ml-core",
  "ml-minecraft",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "ml-minecraft"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "futures",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "ml-storage"
-version = "0.4.0-beta"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "chrono",

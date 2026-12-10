@@ -1,7 +1,7 @@
 {
   "name": "@minlaucher/ui",
   "private": true,
-  "version": "0.4.0-beta",
+  "version": "1.0.0",
   "type": "module",
   "description": "MinLauncher desktop interface",
   "scripts": {
