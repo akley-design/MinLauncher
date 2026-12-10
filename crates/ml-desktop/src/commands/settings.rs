@@ -13,7 +13,6 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::error::{ErrorCode, IpcError, IpcResult};
 use crate::install_location::{self, InstallRootEvent, InstallRootProgress};
-use crate::reconcile::{self, ScanReport};
 use crate::state::SharedState;
 
 /// The event the frontend listens to while the installation root changes.
@@ -345,16 +344,6 @@ pub fn apply_autostart(config: &LauncherConfig) -> ml_core::Result<()> {
     ml_core::autostart::set_enabled(config.autostart)
 }
 
-/// The directories the launcher uses.
-///
-/// # Errors
-/// Never fails; the error type is kept so that the command has the same
-/// shape as the others.
-#[tauri::command]
-pub fn read_directories(state: State<'_, SharedState>) -> IpcResult<Directories> {
-    Ok(directories_of(&state.paths()))
-}
-
 /// Ask the player for a directory with the native folder picker.
 ///
 /// The returned path is not applied here: the settings form puts it into
@@ -382,15 +371,6 @@ pub async fn pick_install_directory(app: AppHandle) -> IpcResult<Option<String>>
         )
     })?;
     Ok(Some(path.to_string_lossy().into_owned()))
-}
-
-/// Scan the installation directory and remember what is installed there.
-///
-/// # Errors
-/// Fails when the directory or the database cannot be read.
-#[tauri::command]
-pub fn rescan_versions(state: State<'_, SharedState>) -> IpcResult<ScanReport> {
-    reconcile::rescan_versions(state.storage(), &state.paths()).map_err(IpcError::from)
 }
 
 #[cfg(test)]

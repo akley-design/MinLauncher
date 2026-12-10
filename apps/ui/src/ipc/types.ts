@@ -432,19 +432,6 @@ export interface SettingsView {
   install_dir_error?: string | null;
 }
 
-/** One version directory that a scan of the installation could not read. */
-export interface VersionScanFailure {
-  version_id: string;
-  message: string;
-}
-
-/** What a scan of the installation directory found. */
-export interface VersionScanReport {
-  scanned: number;
-  installed: number;
-  failed: VersionScanFailure[];
-}
-
 /**
  * What the measurement said about one collector of the garbage.
  *
@@ -826,21 +813,6 @@ export interface ManifestVersion {
  * The cached manifest as the backend stores it: snake_case Rust shape,
  * not the raw Mojang document above.
  */
-export interface StoredManifestVersion {
-  id: string;
-  kind: VersionKind;
-  url: string;
-  release_time: string;
-  sha1: string;
-}
-
-/** The manifest as `read_manifest` returns it, or null when not cached yet. */
-export interface StoredVersionManifest {
-  latest_release: string;
-  latest_snapshot: string;
-  versions: StoredManifestVersion[];
-}
-
 /** One server of the player's list. */
 export interface ServerEntry {
   id: string;

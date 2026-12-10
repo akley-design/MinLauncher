@@ -171,29 +171,6 @@ fn is_supported_version(meta: &ml_core::VersionMeta) -> bool {
     ml_core::in_supported_range(id)
 }
 
-/// The manifest as the launcher last saw it.
-///
-/// # Errors
-/// Fails when the manifest cannot be read from the disk.
-#[tauri::command]
-pub fn read_manifest(state: State<'_, SharedState>) -> IpcResult<Option<VersionManifest>> {
-    let path = state.paths().cache_dir.join("version_manifest_v2.json");
-    if !path.is_file() {
-        return Ok(None);
-    }
-
-    let bytes = std::fs::read(&path).map_err(|error| {
-        IpcError::with_detail(
-            ErrorCode::Storage,
-            "cannot read the version manifest",
-            error.to_string(),
-        )
-    })?;
-
-    let manifest = ml_minecraft::manifest::parse_manifest(&bytes)?;
-    Ok(Some(manifest))
-}
-
 /// Fetch the manifest from Mojang and remember what it says.
 ///
 /// The manifest is served with an `ETag`, so a repeated call costs one

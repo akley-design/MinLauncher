@@ -1156,9 +1156,7 @@ pub fn benchmark_status(
 ///
 /// A metric can be measured in more than one scenario — the game is
 /// measured with the mod and without it — so the newest measurement of
-/// the metric is not one row but one row per scenario. The older
-/// measurements of the same scenario are kept in the database and can be
-/// asked for with [`list_benchmarks`].
+/// the metric is not one row but one row per scenario.
 ///
 /// # Errors
 /// Fails when the database cannot be read.
@@ -1437,33 +1435,6 @@ fn series_from_samples(
     let paths = state.paths();
     let path = ml_bench::samples::scenario_file(&paths, scenario);
     ml_bench::SampleFile::read(&path).ok()?.series_of(metric)
-}
-
-/// The measurements of one metric, newest first.
-///
-/// # Errors
-/// Fails when the database cannot be read.
-#[tauri::command]
-pub fn list_benchmarks(
-    metric: String,
-    scenario: String,
-    state: State<'_, SharedState>,
-) -> IpcResult<BenchmarkList> {
-    let records = state
-        .storage()
-        .benchmarks()
-        .list(&metric, &scenario)
-        .map_err(|error| {
-            IpcError::with_detail(
-                ErrorCode::Storage,
-                "cannot read the measurements",
-                error.to_string(),
-            )
-        })?;
-
-    Ok(BenchmarkList {
-        records: records.iter().map(BenchmarkView::from).collect(),
-    })
 }
 
 #[cfg(test)]

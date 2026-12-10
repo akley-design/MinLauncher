@@ -23,7 +23,6 @@ import type {
   BenchmarkCampaign,
   BenchmarkRun,
   BenchmarkStatus,
-  Directories,
   DownloadEntry,
   HomeBootstrap,
   InstallOptions,
@@ -55,13 +54,11 @@ import type {
   ServerEntry,
   ServerStatus,
   SkinView,
-  StoredVersionManifest,
   SystemStatus,
   UpdateDownloadView,
   TLauncherBaselineImport,
   UpdateView,
   VersionList,
-  VersionScanReport,
 } from "./types";
 
 /**
@@ -145,11 +142,6 @@ export function homeBootstrap(): Promise<HomeBootstrap> {
 /** Fetch the manifest from Mojang and remember what it says. */
 export function refreshManifest(): Promise<ManifestSummary> {
   return call<ManifestSummary>("refresh_manifest");
-}
-
-/** Read the cached manifest without network, or null when not fetched yet. */
-export function readManifest(): Promise<StoredVersionManifest | null> {
-  return call<StoredVersionManifest | null>("read_manifest");
 }
 
 /** Install a version of the game. */
@@ -488,16 +480,6 @@ export function pickInstallDirectory(): Promise<string | null> {
   return call<string | null>("pick_install_directory");
 }
 
-/** Read the directories the launcher uses. */
-export function readDirectories(): Promise<Directories> {
-  return call<Directories>("read_directories");
-}
-
-/** Scan the installation directory and remember what is installed there. */
-export function rescanVersions(): Promise<VersionScanReport> {
-  return call<VersionScanReport>("rescan_versions");
-}
-
 // --- the servers -----------------------------------------------------
 
 /** The servers of the player, pinned ones first. */
@@ -616,11 +598,6 @@ export function installUpdate(): Promise<void> {
 /** The newest measurement of every metric. */
 export function latestBenchmarks(): Promise<BenchmarkList> {
   return call<BenchmarkList>("latest_benchmarks");
-}
-
-/** The measurements of one metric, newest first. */
-export function listBenchmarks(metric: string, scenario: string): Promise<BenchmarkList> {
-  return call<BenchmarkList>("list_benchmarks", { metric, scenario });
 }
 
 /** The comparison of the game with the mod and without it. */
