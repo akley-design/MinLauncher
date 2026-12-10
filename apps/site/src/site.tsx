@@ -25,11 +25,7 @@ import {
   type WindowsRelease,
 } from "./downloads";
 import { BrandMark } from "@minlauncher/visuals/brand";
-import {
-  SiteDiorama,
-  sceneCoversSite,
-  sceneWidesSite,
-} from "@minlauncher/visuals/site";
+import { sceneCoversSite, sceneWidesSite } from "@minlauncher/visuals/site";
 import { supabase } from "./supabase";
 import {
   formatActivityDuration,
@@ -38,6 +34,11 @@ import {
 } from "@minlauncher/activity-progress";
 import { TelegramLinkCard } from "./telegram-link";
 import { BetaRequestCard } from "./beta-request";
+import { DownloadStitchPage } from "./stitch/DownloadStitch";
+import { FeaturesStitchPage } from "./stitch/FeaturesStitch";
+import { HomeStitchPage } from "./stitch/HomeStitch";
+import { NewsStitchPage } from "./stitch/NewsStitch";
+import { StatisticsStitchPage } from "./stitch/StatisticsStitch";
 import {
   formatUtcDay,
   normalizeGameStats,
@@ -350,147 +351,9 @@ function PrimaryLink({
   );
 }
 
-function HomePage() {
-  return (
-    <>
-      <section className="hero section-wrap">
-        <div className="hero__content">
-          <span className="eyebrow page-enter">
-            <i /> Лаунчер для Minecraft Java
-          </span>
-          <h1>
-            <span className="hero__title-prefix">Лаунчер для</span>
-            <br />
-            <em>Minecraft</em>
-            <span className="title-dot">.</span>
-          </h1>
-          <p className="hero__summary">
-            Выбирай версию Minecraft Java, создавай сборки и храни настройки
-            каждой из них.
-          </p>
-          <div className="hero__actions">
-            <PrimaryLink href="/download">Скачать для Windows</PrimaryLink>
-            <a className="text-link" href="#launcher">
-              Посмотреть интерфейс <span>↓</span>
-            </a>
-          </div>
-        </div>
-        <div className="hero__world">
-          <SiteDiorama variant="island" />
-          <div className="world-caption">
-            <span>Мир Minecraft</span>
-            <span>Minecraft Java</span>
-          </div>
-        </div>
-      </section>
-      <section className="launcher-section section-wrap" id="launcher">
-        <div className="section-heading">
-          <span className="eyebrow">Интерфейс лаунчера</span>
-          <h2>
-            Версии
-            <br />
-            <em>и сборки.</em>
-          </h2>
-          <p>
-            Выбирай версию, создавай отдельные игровые профили и меняй настройки
-            перед запуском.
-          </p>
-        </div>
-        <figure className="launcher-shot">
-          <div className="window-chrome">
-            <span>
-              <i />
-              <i />
-              <i />
-            </span>
-            <b>minlauncher / играть</b>
-          </div>
-          <img
-            src="/launcher-preview.png"
-            alt="Интерфейс MinLauncher: выбор версии Minecraft и запуск игры"
-            loading="lazy"
-          />
-          <figcaption>Версии, профили и настройки в одном окне.</figcaption>
-        </figure>
-      </section>
-      <section className="feature-story section-wrap">
-        <div className="story-art">
-          <SiteDiorama variant="cave" />
-          <span className="world-caption">02 / Пещера</span>
-        </div>
-        <div className="story-copy">
-          <span className="eyebrow">Игровые профили</span>
-          <h2>
-            Настройки
-            <br />
-            <em>для сборки.</em>
-          </h2>
-          <div className="feature-step">
-            <span>01</span>
-            <div>
-              <h3>Отдельный профиль для каждой версии</h3>
-              <p>
-                Каждая сборка хранит свои файлы и настройки в отдельной папке.
-              </p>
-            </div>
-          </div>
-          <div className="feature-step">
-            <span>02</span>
-            <div>
-              <h3>Настройки перед стартом</h3>
-              <p>Управляй Java, памятью и параметрами игры из лаунчера.</p>
-            </div>
-          </div>
-          <div className="feature-step">
-            <span>03</span>
-            <div>
-              <h3>Повторное использование файлов</h3>
-              <p>Переиспользуй уже загруженные библиотеки и ресурсы.</p>
-            </div>
-          </div>
-          <a className="text-link" href="/features">
-            Все возможности <Icon name="arrow" />
-          </a>
-        </div>
-      </section>
-      <section className="journal section-wrap">
-        <div className="journal-heading">
-          <div>
-            <span className="eyebrow">Из журнала</span>
-            <h2>
-              Журнал
-              <br />
-              <em>MinLauncher.</em>
-            </h2>
-          </div>
-          <a className="text-link" href="/news">
-            Все заметки <Icon name="arrow" />
-          </a>
-        </div>
-        <div className="article-grid">
-          {articles.slice(0, 2).map((article, index) => (
-            <ArticleCard key={article.slug} article={article} index={index} />
-          ))}
-        </div>
-      </section>
-      <section className="final-cta section-wrap">
-        <span className="eyebrow">Для Windows x64</span>
-        <h2>
-          Скачать
-          <br />
-          <em>MinLauncher.</em>
-        </h2>
-        <PrimaryLink href="/download">Скачать MinLauncher</PrimaryLink>
-      </section>
-    </>
-  );
-}
-
 export function StatisticsPage() {
   const [stats, setStats] = useState<GameStatsResponse | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [activeDay, setActiveDay] = useState<number | null>(null);
   // The load that is allowed to write its result. A retry that starts
   // while an older one is still in flight takes the pen away from it, so
   // a slow first answer never overwrites a newer one.
@@ -498,13 +361,11 @@ export function StatisticsPage() {
 
   const loadStats = useCallback(async () => {
     const run = ++loadRun.current;
-    setLoading(true);
     setError("");
     const url = import.meta.env.VITE_SUPABASE_URL?.trim();
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
     if (!url || !key) {
       setError("Статистика пока недоступна.");
-      setLoading(false);
       return;
     }
     try {
@@ -524,7 +385,6 @@ export function StatisticsPage() {
         "Не удалось загрузить статистику. Проверь подключение и попробуй ещё раз.",
       );
     } finally {
-      if (run === loadRun.current) setLoading(false);
     }
   }, []);
 
@@ -533,302 +393,94 @@ export function StatisticsPage() {
   }, [loadStats]);
 
   const days = stats?.days ?? [];
-  const maxCount = Math.max(1, ...days.map((day) => day.unique_installs));
-  const total = days.reduce((sum, day) => sum + day.unique_installs, 0);
-  const peak = days.reduce<GameStatsResponse["days"][number] | null>(
-    (best, day) =>
-      !best || day.unique_installs > best.unique_installs ? day : best,
-    null,
-  );
-  const today = new Date().toISOString().slice(0, 10);
   const showChart = Boolean(stats?.has_data);
 
+  const buildDataset = (
+    slice: GameStatsResponse["days"],
+  ): {
+    total: string;
+    delta: string;
+    peak: string;
+    peakDate: string;
+    start: string;
+    end: string;
+    values: number[];
+  } => {
+    if (!showChart || !slice.length) {
+      return {
+        total: "—",
+        delta: "Нет данных",
+        peak: "—",
+        peakDate: "",
+        start: "",
+        end: "",
+        values: [],
+      };
+    }
+    const values = slice.map((day) => day.unique_installs);
+    const total = values.reduce((sum, value) => sum + value, 0);
+    const peakDay = slice.reduce(
+      (best, day) => (day.unique_installs > best.unique_installs ? day : best),
+      slice[0]!,
+    );
+    const half = Math.floor(values.length / 2);
+    const firstHalf = values
+      .slice(0, half)
+      .reduce((sum, value) => sum + value, 0);
+    const secondHalf = values
+      .slice(half)
+      .reduce((sum, value) => sum + value, 0);
+    const delta =
+      firstHalf > 0
+        ? `${secondHalf >= firstHalf ? "+" : "−"}${Math.abs(Math.round(((secondHalf - firstHalf) / firstHalf) * 100))}% ко второй половине периода`
+        : "—";
+    return {
+      total: total.toLocaleString("ru-RU"),
+      delta: error ? "Нет данных" : delta,
+      peak: peakDay.unique_installs.toLocaleString("ru-RU"),
+      peakDate: `${formatUtcDay(peakDay.date)} · UTC`,
+      start: formatUtcDay(slice[0]!.date),
+      end: formatUtcDay(slice[slice.length - 1]!.date),
+      values,
+    };
+  };
+
   return (
-    <section className="page statistics-page">
-      <header className="statistics-heading section-wrap">
-        <div className="page-kicker">
-          <span className="eyebrow">
-            <i /> Данные сообщества
-          </span>
-          <span className="page-index">ACTIVITY / 30 DAYS · UTC</span>
-        </div>
-        <div className="statistics-heading__grid">
-          <h1 className="page-display page-enter">
-            Пульс
-            <br />
-            <em>сообщества.</em>
-          </h1>
-          <p className="page-lede page-enter">
-            Уникальные установки, запускавшие игру · UTC
+    <>
+      <StatisticsStitchPage
+        key={stats ? "loaded" : "empty"}
+        datasets={{
+          "7": buildDataset(days.slice(-7)),
+          "30": buildDataset(days),
+          "90": buildDataset(days),
+        }}
+      />
+      {error && (
+        <div className="mx-auto w-full max-w-[1200px] px-gutter-md lg:px-page-margin pb-section-lg">
+          <p role="alert" className="font-body text-body-md text-error">
+            {error}
           </p>
+          <button
+            type="button"
+            className="font-mono text-label-sm text-primary"
+            onClick={() => void loadStats()}
+          >
+            Повторить
+          </button>
         </div>
-      </header>
-
-      <div className="statistics-layout section-wrap">
-        <div className="statistics-summary" aria-label="Сводка за 30 дней">
-          <div>
-            <span>За 30 дней</span>
-            <strong>{showChart ? total.toLocaleString("ru-RU") : "—"}</strong>
-          </div>
-          <div>
-            <span>Пиковый день</span>
-            <strong>
-              {showChart && peak
-                ? peak.unique_installs.toLocaleString("ru-RU")
-                : "—"}
-            </strong>
-          </div>
-          <div>
-            <span>Период</span>
-            <strong>30 дней</strong>
-          </div>
-        </div>
-
-        <section
-          className="statistics-chart-card"
-          aria-labelledby="statistics-chart-title"
-        >
-          <div className="statistics-chart-card__heading">
-            <div>
-              <span className="eyebrow">АКТИВНОСТЬ ПО ДНЯМ</span>
-              <h2 id="statistics-chart-title">Запуски игры</h2>
-            </div>
-            <span className="statistics-chart-card__unit">
-              уникальные установки / день
-            </span>
-          </div>
-          {loading ? (
-            <div className="statistics-state" role="status">
-              Загружаем статистику…
-            </div>
-          ) : error ? (
-            <div
-              className="statistics-state statistics-state--error"
-              role="alert"
-            >
-              <p>{error}</p>
-              <button type="button" onClick={() => void loadStats()}>
-                Повторить
-              </button>
-            </div>
-          ) : !showChart ? (
-            <div className="statistics-state">
-              <strong>Пока нет данных</strong>
-              <p>
-                График появится, когда игроки разрешат анонимный сбор статистики
-                и запустят игру.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div
-                className="statistics-chart-scroll"
-                role="region"
-                aria-label="График за последние 30 дней, можно прокручивать по датам"
-              >
-                <svg
-                  className="statistics-chart"
-                  viewBox="0 0 900 330"
-                  role="group"
-                  aria-label="Количество уникальных установок по дням за последние 30 дней"
-                >
-                  {[0, 1, 2, 3].map((line) => {
-                    const y = 252 - line * 70;
-                    const label = Math.round((maxCount * line) / 3);
-                    return (
-                      <g key={line} className="statistics-chart__grid">
-                        <line x1="56" x2="884" y1={y} y2={y} />
-                        <text x="44" y={y + 4}>
-                          {label}
-                        </text>
-                      </g>
-                    );
-                  })}
-                  {days.map((day, index) => {
-                    const x = 66 + index * 27;
-                    const height = Math.max(
-                      day.unique_installs > 0 ? 3 : 0,
-                      (day.unique_installs / maxCount) * 208,
-                    );
-                    const isActive = index === activeDay;
-                    const isToday = day.date === today;
-                    return (
-                      <g
-                        key={day.date}
-                        className={
-                          isActive
-                            ? "statistics-chart__bar statistics-chart__bar--active"
-                            : "statistics-chart__bar"
-                        }
-                      >
-                        <rect
-                          className="statistics-chart__hit"
-                          x={x}
-                          y="44"
-                          width="17"
-                          height="208"
-                          fill="transparent"
-                          role="img"
-                          tabIndex={0}
-                          aria-label={`${formatUtcDay(day.date)}: ${day.unique_installs} уникальных установок${isToday ? ", сегодня, день ещё не завершён" : ""}`}
-                          onFocus={() => setActiveDay(index)}
-                          onBlur={() => setActiveDay(null)}
-                          onMouseEnter={() => setActiveDay(index)}
-                          onMouseLeave={() => setActiveDay(null)}
-                        />
-                        <rect
-                          className="statistics-chart__value"
-                          aria-hidden="true"
-                          x={x}
-                          y={252 - height}
-                          width="17"
-                          height={height}
-                          rx="4"
-                        />
-                        {(index % 5 === 0 || index === 29) && (
-                          <text
-                            className="statistics-chart__date"
-                            x={x + 8.5}
-                            y="280"
-                          >
-                            {formatUtcDay(day.date)}
-                          </text>
-                        )}
-                        {isToday && (
-                          <text
-                            className="statistics-chart__today"
-                            x={x + 8.5}
-                            y="306"
-                          >
-                            СЕГОДНЯ · НЕ ПОЛНЫЙ ДЕНЬ
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-              <div className="statistics-chart__tooltip" aria-live="polite">
-                {activeDay !== null && days[activeDay] ? (
-                  <>
-                    <strong>
-                      {formatUtcDay(days[activeDay].date, { year: "numeric" })}
-                    </strong>
-                    <span>
-                      {days[activeDay].unique_installs.toLocaleString("ru-RU")}{" "}
-                      уникальных установок
-                    </span>
-                  </>
-                ) : (
-                  <span>
-                    Наведи курсор или перейди клавиатурой к столбцу, чтобы
-                    увидеть значение
-                  </span>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-
-        <p className="statistics-footnote">
-          Данные анонимны и считаются по случайным идентификаторам установок.
-          Это оценка активности, а не точное число людей. Дата и границы суток
-          указаны по UTC.
-        </p>
-      </div>
-    </section>
+      )}
+    </>
   );
 }
 
-function FeaturesPage() {
-  const features = [
-    {
-      title: "Отдельные игровые папки",
-      text: "Создавай отдельные инстансы Minecraft со своими файлами, именем и настройками.",
-      tag: "ПРОФИЛИ",
-    },
-    {
-      title: "Java и память",
-      text: "Выбирай Java и объём памяти. Сохраняй настройки, чтобы возвращаться к привычной игре.",
-      tag: "RUNTIME",
-    },
-    {
-      title: "Загрузка библиотек и ресурсов",
-      text: "Лаунчер использует уже скачанные библиотеки и ресурсы, когда они подходят выбранной версии.",
-      tag: "CACHE",
-    },
-    {
-      title: "Замеры запуска",
-      text: "Измеряй этапы запуска и сравнивай результаты с учётом компьютера и условий теста.",
-      tag: "BENCH",
-    },
-  ];
-  return (
-    <section className="page features-page">
-      <header className="feature-hero section-wrap">
-        <div className="feature-hero__copy">
-          <div className="page-kicker page-enter">
-            <span className="eyebrow">
-              <i /> Полевой справочник
-            </span>
-            <span className="page-index">01 / Возможности</span>
-          </div>
-          <h1 className="page-display page-enter">
-            Что внутри
-            <br />
-            <em>лаунчера.</em>
-          </h1>
-          <p className="page-lede page-enter">
-            Версии, изолированные профили, Java, память и замеры запуска — без
-            лишних папок и ручной сборки аргументов.
-          </p>
-          <dl className="feature-stats page-enter">
-            <div>
-              <dt>04</dt>
-              <dd>направления</dd>
-            </div>
-            <div>
-              <dt>x64</dt>
-              <dd>Windows</dd>
-            </div>
-            <div>
-              <dt>0.2</dt>
-              <dd>beta</dd>
-            </div>
-          </dl>
-        </div>
-        <div className="feature-hero__art page-art page-enter">
-          <img src={sceneWidesSite.cave} alt="" />
-          <span className="art-caption">CAVE / FIELD GUIDE</span>
-        </div>
-      </header>
-      <div className="feature-board section-wrap">
-        <div className="feature-stage">
-          <SiteDiorama variant="cave" />
-          <div className="stage-caption">
-            <span>Экспонат</span>
-            <span>Пещера / 01</span>
-          </div>
-        </div>
-        <div className="feature-notes">
-          {features.map((item, index) => (
-            <article className="feature-note" key={item.title}>
-              <span className="feature-note__num">0{index + 1}</span>
-              <div>
-                <h2>{item.title}</h2>
-                <p>{item.text}</p>
-              </div>
-              <span className="feature-note__tag">{item.tag}</span>
-            </article>
-          ))}
-        </div>
-      </div>
-      <div className="page-cta section-wrap">
-        <span>Осталось выбрать версию и нажать «Играть».</span>
-        <PrimaryLink href="/download">Скачать лаунчер</PrimaryLink>
-      </div>
-    </section>
-  );
+function formatReleaseCountdown(milliseconds: number) {
+  const value = Math.max(0, milliseconds);
+  const days = Math.floor(value / 86_400_000);
+  const hours = Math.floor((value % 86_400_000) / 3_600_000);
+  const minutes = Math.floor((value % 3_600_000) / 60_000);
+  const seconds = Math.floor((value % 60_000) / 1_000);
+  const millis = Math.floor(value % 1_000);
+  return `${days ? `${days}д ` : ""}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
 }
 
 type DownloadState =
@@ -842,16 +494,6 @@ type DownloadState =
     }
   | { kind: "unpublished" }
   | { kind: "error" };
-
-function formatReleaseCountdown(milliseconds: number) {
-  const value = Math.max(0, milliseconds);
-  const days = Math.floor(value / 86_400_000);
-  const hours = Math.floor((value % 86_400_000) / 3_600_000);
-  const minutes = Math.floor((value % 3_600_000) / 60_000);
-  const seconds = Math.floor((value % 60_000) / 1_000);
-  const millis = Math.floor(value % 1_000);
-  return `${days ? `${days}д ` : ""}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
-}
 
 export function DownloadPage() {
   const [state, setState] = useState<DownloadState>({ kind: "loading" });
@@ -914,255 +556,78 @@ export function DownloadPage() {
     const timer = window.setInterval(update, 20);
     return () => window.clearInterval(timer);
   }, [state]);
-  const status =
-    state.kind === "loading"
-      ? "Проверяем последний релиз…"
-      : state.kind === "unpublished"
-        ? "Установщик ещё не опубликован"
-        : state.kind === "error"
-          ? "Не удалось проверить релиз"
-          : state.kind === "scheduled"
-            ? "Бета-версия скоро стартует · Windows x64"
-            : state.release.beta
-              ? "Бета-версия · Windows x64"
-              : "Последний опубликованный релиз";
-  return (
-    <section className="page download-bay">
-      <header className="download-bay__intro section-wrap">
-        <div className="page-kicker page-enter">
-          <span className="eyebrow">
-            <i /> MinLauncher / Загрузка
-          </span>
-          <span className="page-index">03 / Windows x64</span>
-        </div>
-        <h1 className="product-heading page-display page-enter">
-          Скачать
-          <br />
-          <em>MinLauncher.</em>
-        </h1>
-        <p className="download-intro page-lede page-enter">
-          Установи лаунчер, выбери версию Minecraft и настрой игровой профиль.
-        </p>
-      </header>
-      <div className="download-grid download-grid--single section-wrap">
-        <div className="release-console">
-          <div className="release-console__head">
-            <BrandMark />
-            <div>
-              <h2>MinLauncher</h2>
-              <span>Windows · x64</span>
-            </div>
-          </div>
-          <p
-            className={`release-status release-status--${state.kind}`}
-            role="status"
-          >
-            {status}
-          </p>
-          {state.kind === "ready" ? (
-            <>
-              <a className="button button--primary" href={state.release.url}>
-                {state.release.beta
-                  ? "Скачать бета-версию"
-                  : "Скачать для Windows"}{" "}
-                <Icon name="arrow" />
-              </a>
-              {state.release.beta && (
-                <p className="download-beta-note">
-                  Бета-сборка для тестирования. Возможны ошибки и неполадки.
-                </p>
-              )}
-              <dl className="release-meta">
-                {state.release.version && (
-                  <div>
-                    <dt>Версия</dt>
-                    <dd>{state.release.version}</dd>
-                  </div>
-                )}
-                {state.release.publishedAt && (
-                  <div>
-                    <dt>Опубликовано</dt>
-                    <dd>
-                      {new Intl.DateTimeFormat("ru-RU", {
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric",
-                      }).format(new Date(state.release.publishedAt))}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            </>
-          ) : state.kind === "scheduled" ? (
-            <>
-              <p className="download-countdown-label">
-                Старт бета-версии через
-              </p>
-              <p
-                className="download-countdown"
-                role="timer"
-                aria-label="Осталось до запуска бета-версии"
-              >
-                {formatReleaseCountdown(state.releaseAt - serverNow)}
-              </p>
-              <button className="button button--primary" disabled type="button">
-                Бета откроется автоматически
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="button button--primary" disabled type="button">
-                {state.kind === "loading"
-                  ? "Проверяем загрузку…"
-                  : "Загрузка пока недоступна"}
-              </button>
-              {state.kind === "error" && (
-                <>
-                  <p>Проверь соединение и попробуй ещё раз.</p>
-                  <button
-                    className="text-link"
-                    type="button"
-                    onClick={() => setAttempt((value) => value + 1)}
-                  >
-                    Повторить проверку <Icon name="arrow" />
-                  </button>
-                </>
-              )}
-              {state.kind === "unpublished" && (
-                <p>
-                  Загляни сюда позже — ссылка появится вместе с первым релизом.
-                </p>
-              )}
-            </>
-          )}
-          <div className="download-steps">
-            <div className="download-step">
-              <b>01</b>
-              <span>Проверяем последний релиз и версию.</span>
-            </div>
-            <div className="download-step">
-              <b>02</b>
-              <span>Скачиваешь установщик Windows x64.</span>
-            </div>
-            <div className="download-step">
-              <b>03</b>
-              <span>Настраиваешь профиль и запускаешь игру.</span>
-            </div>
-          </div>
-          <span className="download-footnote">
-            {state.kind === "ready"
-              ? "Единый установщик MinLauncher · Windows x64"
-              : "Проверка установщика Windows x64"}
-          </span>
-          <BetaRequestCard
-            key={session?.user.id ?? "signed-out"}
-            client={supabase}
-            userId={session?.user.id ?? null}
-            signedIn={Boolean(session)}
-          />
-        </div>
-        <div className="download-stage page-art">
-          <img
-            className="download-stage__wide"
-            src={sceneWidesSite.portal}
-            alt=""
-          />
-          <div className="download-stage__scene">
-            <SiteDiorama variant="portal" />
-          </div>
-          <div className="stage-caption">
-            <span>Портал / Windows</span>
-            <span>03 / Download</span>
-          </div>
-        </div>
-      </div>
-      <div className="download-notes section-wrap">
-        <article>
-          <span className="eyebrow">Установщик</span>
-          <h3>Windows x64</h3>
-          <p>Одна бета-сборка MinLauncher и один установщик для Windows x64.</p>
-        </article>
-        <article>
-          <span className="eyebrow">Проверка</span>
-          <h3>Версия и дата</h3>
-          <p>
-            Перед скачиванием показываем версию и дату публикации из манифеста
-            релиза.
-          </p>
-        </article>
-        <article>
-          <span className="eyebrow">После установки</span>
-          <h3>Свой профиль</h3>
-          <p>
-            Выбери версию, настрой Java и память — лаунчер сохранит параметры
-            профиля.
-          </p>
-        </article>
-      </div>
-    </section>
-  );
-}
+  const [sizeText, setSizeText] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (state.kind !== "ready") return;
+    let active = true;
+    void fetch(state.release.url, { method: "HEAD" })
+      .then((response) => {
+        const length = Number(response.headers.get("content-length") ?? "");
+        if (active && response.ok && Number.isFinite(length) && length > 0) {
+          setSizeText(
+            `${(length / 1024 / 1024).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} МБ`,
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [state]);
 
-function NewsPage() {
-  const featured = articles[0]!;
-  const notes = articles.slice(1);
+  const statusText =
+    state.kind === "loading"
+      ? "ПРОВЕРКА РЕЛИЗА"
+      : state.kind === "unpublished"
+        ? "ЕЩЁ НЕ ОПУБЛИКОВАН"
+        : state.kind === "error"
+          ? "РЕЛИЗ НЕДОСТУПЕН"
+          : state.kind === "scheduled"
+            ? "СКОРО: СТАРТ РЕЛИЗА"
+            : state.release.beta
+              ? "АКТУАЛЬНАЯ БЕТА"
+              : "АКТУАЛЬНЫЙ РЕЛИЗ";
+  const buttonLabel =
+    state.kind === "ready"
+      ? state.release.beta
+        ? "Скачать бета-версию"
+        : "Скачать для Windows"
+      : state.kind === "scheduled"
+        ? `Старт через ${formatReleaseCountdown(state.releaseAt - serverNow)}`
+        : state.kind === "loading"
+          ? "Проверяем загрузку…"
+          : "Загрузка пока недоступна";
+  const dateText =
+    state.kind === "ready" && state.release.publishedAt
+      ? new Intl.DateTimeFormat("ru-RU", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }).format(new Date(state.release.publishedAt))
+      : undefined;
+
   return (
-    <section className="page news-page">
-      <header className="news-masthead section-wrap">
-        <div className="page-kicker page-enter">
-          <span className="eyebrow">
-            <i /> Журнал
-          </span>
-          <span className="page-index">02 / Заметки</span>
-        </div>
-        <div className="news-masthead__grid">
-          <h1 className="page-display page-enter">
-            Заметки
-            <br />
-            <em>и наблюдения.</em>
-          </h1>
-          <div className="news-issue page-enter">
-            <span>Выпуск</span>
-            <strong>{String(articles.length).padStart(2, "0")}</strong>
-            <span>записи · MinLauncher</span>
-          </div>
-        </div>
-        <p className="page-lede page-enter">
-          О релизах, производительности и деталях, которые обычно остаются за
-          кадром.
-        </p>
-      </header>
-      <div className="news-feature section-wrap">
-        <ArticleCard article={featured} variant="feature" />
+    <DownloadStitchPage
+      url={state.kind === "ready" ? state.release.url : undefined}
+      version={state.kind === "ready" ? state.release.version : undefined}
+      dateText={dateText}
+      sizeText={sizeText}
+      shaText={dateText ? `Обновлено: ${dateText}` : undefined}
+      notesText={state.kind === "ready" ? state.release.notes : undefined}
+      statusText={statusText}
+      buttonLabel={buttonLabel}
+      disabled={state.kind !== "ready"}
+      onRetry={() => setAttempt((value) => value + 1)}
+    >
+      <div className="mx-auto w-full max-w-[1200px] px-gutter-md lg:px-page-margin pb-section-lg">
+        <BetaRequestCard
+          key={session?.user.id ?? "signed-out"}
+          client={supabase}
+          userId={session?.user.id ?? null}
+          signedIn={Boolean(session)}
+        />
       </div>
-      <section className="news-world section-wrap" aria-label="Наблюдение">
-        <div className="news-world__art" aria-hidden="true">
-          <img src={sceneWidesSite.cave} alt="" loading="lazy" />
-        </div>
-        <blockquote className="news-world__quote">
-          <span className="eyebrow">Наблюдение</span>
-          <p>
-            Под землёй видно то, что обычно скрыто: слои породы, рельсы и свет,
-            который ведёт наружу.
-          </p>
-          <cite>Cave / 02</cite>
-        </blockquote>
-      </section>
-      <div className="news-contents section-wrap">
-        <div className="news-contents__head">
-          <span className="eyebrow">Содержание</span>
-          <span>{String(notes.length).padStart(2, "0")} заметки</span>
-        </div>
-        {notes.map((article, index) => (
-          <ArticleCard
-            key={article.slug}
-            article={article}
-            index={index + 1}
-            variant="row"
-          />
-        ))}
-      </div>
-    </section>
+    </DownloadStitchPage>
   );
 }
 
@@ -2177,11 +1642,11 @@ export function Site() {
 
   const resolved = useMemo(() => resolvePage(pathname), [pathname]);
   let content: ReactNode;
-  if (resolved.page === "home") content = <HomePage />;
-  else if (resolved.page === "features") content = <FeaturesPage />;
+  if (resolved.page === "home") content = <HomeStitchPage />;
+  else if (resolved.page === "features") content = <FeaturesStitchPage />;
   else if (resolved.page === "statistics") content = <StatisticsPage />;
   else if (resolved.page === "download") content = <DownloadPage />;
-  else if (resolved.page === "news") content = <NewsPage />;
+  else if (resolved.page === "news") content = <NewsStitchPage />;
   else if (resolved.page === "article")
     content = <ArticlePage slug={resolved.article!.slug} />;
   else if (resolved.page === "account")
@@ -2193,6 +1658,34 @@ export function Site() {
   else if (resolved.page === "callback")
     content = <CallbackPage authLoading={authLoading} session={session} />;
   else content = <NotFoundPage />;
+
+  // Stitch pages carry their own header/footer markup (verbatim from the
+  // design export), so they render without the legacy PageFrame chrome.
+  // The account page joins them only while signed out: AuthPage renders
+  // the connected gateway itself when a session exists.
+  const stitchPages = new Set([
+    "home",
+    "features",
+    "statistics",
+    "download",
+    "news",
+  ]);
+  if (
+    stitchPages.has(resolved.page) ||
+    (resolved.page === "account" && !session)
+  ) {
+    return (
+      <>
+        <PageMeta meta={resolved.meta} />
+        <a className="skip-link" href="#main-content">
+          К содержимому
+        </a>
+        <main id="main-content" tabIndex={-1}>
+          {content}
+        </main>
+      </>
+    );
+  }
 
   return (
     <PageFrame

@@ -77,13 +77,13 @@ describe("account sign in", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /существующего аккаунта/ }),
     );
-    fireEvent.change(screen.getByLabelText("НИК MINECRAFT"), {
+    fireEvent.change(screen.getByLabelText("Ник MinLauncher"), {
       target: { value: "Player_1" },
     });
-    fireEvent.change(screen.getByLabelText("ПАРОЛЬ"), {
+    fireEvent.change(screen.getByLabelText("Пароль"), {
       target: { value: "password" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "ВОЙТИ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Войти по паролю" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Неверный ник или пароль",
     );

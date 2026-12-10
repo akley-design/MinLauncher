@@ -36,6 +36,9 @@ describe("download page", () => {
     expect(
       screen.queryByText(/0\.1\.1-beta|0\.1\.2\.0-alpha\.beta/),
     ).toBeNull();
-    expect(container.querySelectorAll(".release-console")).toHaveLength(1);
+    expect(container.querySelectorAll(".pkg-tab")).toHaveLength(2);
+    expect(
+      screen.getByRole("button", { name: /Скачать бета-версию/ }),
+    ).toBeTruthy();
   });
 });

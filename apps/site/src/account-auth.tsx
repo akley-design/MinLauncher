@@ -8,6 +8,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { sceneWidesSite } from "@minlauncher/visuals/site";
 import { supabase } from "./supabase";
+import { AccountStitchPage } from "./stitch/AccountStitch";
 import { validateNewPassword } from "./auth-form";
 
 function AuthGateway({ children }: { children: ReactNode }) {
@@ -45,7 +46,6 @@ function AuthWash({
 }
 
 export function AuthPage({ session }: { session: Session | null }) {
-  const [legacy, setLegacy] = useState(false);
   const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -140,98 +140,17 @@ export function AuthPage({ session }: { session: Session | null }) {
     );
 
   return (
-    <AuthGateway>
-      <div className="auth-card">
-        <a className="back-link" href="/">
-          ← На главную
-        </a>
-        <span className="eyebrow">АККАУНТ MINLAUNCHER</span>
-        <h1>
-          ВОЙТИ
-          <br />
-          <em>В АККАУНТ.</em>
-        </h1>
-        <p>
-          Войдите или создайте аккаунт через Google или Discord. После первого
-          входа выберите ник MinLauncher.
-        </p>
-        <div className="auth-form">
-          <button
-            className="button button--primary"
-            type="button"
-            disabled={busy}
-            onClick={() => void signInWithProvider("google")}
-          >
-            Продолжить с Google
-          </button>
-          <button
-            className="button button--ghost"
-            type="button"
-            disabled={busy}
-            onClick={() => void signInWithProvider("discord")}
-          >
-            Продолжить с Discord
-          </button>
-        </div>
-        <button
-          className="auth-text-button"
-          type="button"
-          onClick={() => {
-            setLegacy(!legacy);
-            setError("");
-          }}
-        >
-          {legacy
-            ? "Скрыть вход по паролю"
-            : "Вход для существующего аккаунта по нику и паролю"}
-        </button>
-        {legacy && (
-          <form className="auth-form" onSubmit={(event) => void submit(event)}>
-            <label className="field">
-              <span>НИК MINECRAFT</span>
-              <input
-                value={nickname}
-                onChange={(event) => setNickname(event.target.value)}
-                autoComplete="username"
-                maxLength={16}
-                required
-              />
-            </label>
-            <label className="field">
-              <span>ПАРОЛЬ</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                maxLength={72}
-                required
-              />
-            </label>
-            <button
-              className="button button--primary"
-              type="submit"
-              disabled={busy}
-            >
-              {busy ? "ПОДОЖДИТЕ…" : "ВОЙТИ"}
-            </button>
-            <small>
-              После входа привяжите Google или Discord в настройках, чтобы
-              входить без пароля.
-            </small>
-          </form>
-        )}
-        {error && (
-          <p className="form-message form-message--error" role="alert">
-            {error}
-          </p>
-        )}
-        <span className="auth-terms">
-          Google и Discord подтверждают доступ к своему аккаунту. Для Minecraft
-          используется отдельный вход Microsoft.
-        </span>
-      </div>
-    </AuthGateway>
+    <AccountStitchPage
+      nickname={nickname}
+      password={password}
+      busy={busy}
+      error={error}
+      onNicknameChange={setNickname}
+      onPasswordChange={setPassword}
+      onSubmit={(event) => void submit(event)}
+      onGoogle={() => void signInWithProvider("google")}
+      onDiscord={() => void signInWithProvider("discord")}
+    />
   );
 }
 

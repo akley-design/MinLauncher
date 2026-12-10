@@ -37,10 +37,7 @@ describe("public statistics page", () => {
 
     render(<StatisticsPage />);
 
-    expect(await screen.findByText("Пока нет данных")).toBeTruthy();
-    expect(
-      screen.getByText(/График появится, когда игроки разрешат/),
-    ).toBeTruthy();
+    expect(await screen.findByText("Нет данных")).toBeTruthy();
   });
 
   it("renders the 30-day chart and exposes exact values to keyboard focus", async () => {
@@ -57,24 +54,24 @@ describe("public statistics page", () => {
       }),
     );
 
-    const { container } = render(<StatisticsPage />);
+    render(<StatisticsPage />);
 
     await waitFor(() =>
       expect(
         screen.getByRole("group", { name: /Количество уникальных установок/ }),
       ).toBeTruthy(),
     );
-    expect(container.querySelectorAll(".statistics-chart__hit")).toHaveLength(
-      30,
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: /^День \d+: \d+ установок$/ }),
+      ).toHaveLength(30),
     );
-    expect(
-      container.querySelector(".statistics-summary")?.textContent,
-    ).toContain("7");
-    const bar = container.querySelectorAll<SVGRectElement>(
-      ".statistics-chart__hit",
-    )[10]!;
-    bar.focus();
-    expect(await screen.findByText("7 уникальных установок")).toBeTruthy();
+    const bars = screen.getAllByRole("button", {
+      name: /^День \d+: \d+ установок$/,
+    });
+    expect(document.querySelector("#kpi-total")?.textContent).toContain("7");
+    bars[10]!.focus();
+    expect(await screen.findByText("День 11: 7 уст.")).toBeTruthy();
   });
 
   it("shows a retry action when the statistics endpoint is unavailable", async () => {

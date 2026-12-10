@@ -9,6 +9,7 @@ export interface WindowsRelease {
   version?: string;
   publishedAt?: string;
   beta?: boolean;
+  notes?: string;
 }
 
 export interface ReleaseClock {
@@ -104,5 +105,11 @@ export async function getWindowsRelease(
       ? manifest.pub_date
       : undefined;
   const beta = "beta" in manifest && manifest.beta === true;
-  return { url: url.toString(), version, publishedAt, beta };
+  const notes =
+    "notes" in manifest &&
+    typeof manifest.notes === "string" &&
+    manifest.notes.trim()
+      ? manifest.notes
+      : undefined;
+  return { url: url.toString(), version, publishedAt, beta, notes };
 }

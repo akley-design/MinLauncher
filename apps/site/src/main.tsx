@@ -4,6 +4,7 @@ import { ActivityProgressProvider } from "@minlauncher/activity-progress";
 import { Site } from "./site";
 import { supabase } from "./supabase";
 import "@minlauncher/visuals/tokens.css";
+import "./tailwind.css";
 import "./site.css";
 import "./pages.css";
 
