@@ -68,6 +68,7 @@
 .shell__status--running .shell__dot {
   background: var(--accent);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 33%, transparent);
+  animation: ml-pulse-dot 2.4s ease-in-out infinite;
 }
 .shell__topbar-version {
   color: var(--text-dim);
@@ -131,6 +132,15 @@
   );
   color: var(--accent);
   filter: drop-shadow(0 3px 12px #0007);
+  transition:
+    filter var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+.shell__brand:hover > svg,
+.shell__brand:focus-visible > svg {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  filter: drop-shadow(0 3px 12px #0007)
+    drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 35%, transparent));
 }
 .shell__brand span {
   display: block;
@@ -164,10 +174,19 @@
   color: var(--text-muted);
   position: relative;
   font-size: 14px;
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
 }
 .shell__link:hover {
   background: #ffffff06;
   color: var(--text);
+}
+.shell__link:hover .shell__glyph {
+  transform: translateX(2px);
+  color: var(--accent-bright);
 }
 .shell__link--active {
   border-color: color-mix(in srgb, var(--accent) 19%, transparent);
@@ -190,6 +209,7 @@
   background: var(--accent);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 44%, transparent);
   border-radius: 0 3px 3px 0;
+  animation: ml-bar-in var(--dur) var(--ease-spring);
 }
 .shell__glyph {
   width: 30px;
@@ -200,6 +220,11 @@
   border: 1px solid #ffffff12;
   background: #0e1411a6;
   color: #c4c8b8;
+  transition:
+    transform var(--dur) var(--ease-spring),
+    color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out);
 }
 .shell__link--active .shell__glyph {
   border-color: color-mix(in srgb, var(--accent) 26%, transparent);
@@ -336,6 +361,22 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  animation: ml-rise var(--dur-slow) var(--ease-out);
+}
+.screen > * {
+  animation: ml-rise var(--dur) var(--ease-out) backwards;
+}
+.screen > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+.screen > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+.screen > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+.screen > *:nth-child(n + 5) {
+  animation-delay: 180ms;
 }
 .screen__header {
   display: flex;
